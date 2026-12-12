@@ -385,15 +385,74 @@ openhop_detect() {
         log "Keine Installation gefunden — frische Installation (neuester Release-Tag)."
     fi
     ok "Modus: $OPENHOP_MODE"
-    # Gesundheits-Gate: ist das Paket im venv überhaupt importierbar?
-    # (Fängt unvollständige manage.sh-Installationen — venv da, Paket fehlt)
+    # Gesundheits-Gate: ist das Modul importierbar? (fängt unvollständige
+    # Installationen — venv da, Modul/Paket fehlt) — mit Auto-Repair
     if [ -n "$OH_PY" ] && [ "$DRY_RUN" != 1 ]; then
-        if ! "$OH_PY" -c "import repeater" 2>/dev/null; then
-            warn "Open_Hop-Paket 'repeater' ist im venv NICHT importierbar!"
-            warn "Reparatur: cd $OPENHOP_DIR && SILENT=1 ./manage.sh install"
-            warn "(falls pip an Build-Tools scheitert: apt install -y build-essential python3-dev)"
-        fi
+        openhop_health_check ""
     fi
+}
+
+# openhop_health_check [tag] — prüft 'import repeater.main' und repairing
+# bei Bedarf automatisch: Baum aus git wiederherstellen + deterministisch
+# aus dem Quellbaum neu bauen (Version gepinnt) + installieren.
+# WP3-Gründe: (1) manage.sh übergibt bei lokalem Checkout nur den nackten
+# Paketnamen an pip (Quelle verworfen) → falsches/leeres Paket;
+# (2) der Klon kann unvollständig im Arbeitsbaum landen (Datei-Löschungen
+# nach dem Clone, beim DietPi-Test beobachtet).
+openhop_health_check() {
+    [ -n "$OH_PY" ] && [ "$DRY_RUN" != 1 ] || return 0
+    local tag="${1:-}"
+
+    if "$OH_PY" -c "import repeater.main" 2>/dev/null; then
+        ok "Open_Hop-Modul importierbar (repeater.main)"
+        return 0
+    fi
+
+    warn "repeater-Modul nicht importierbar — versuche automatische Reparatur …"
+
+    if [ ! -d "$OPENHOP_DIR/.git" ] || [ ! -f "$OPENHOP_DIR/pyproject.toml" ]; then
+        warn "Kein Open_Hop-Quellbaum unter $OPENHOP_DIR — manuell reparieren:"
+        warn "  git clone --branch <tag> $OPENHOP_REPO $OPENHOP_DIR && cd $OPENHOP_DIR && ./manage.sh install"
+        return 1
+    fi
+
+    # 1) Arbeitsbaum wiederherstellen (gelöschte Dateien aus HEAD)
+    git -C "$OPENHOP_DIR" restore . 2>/dev/null || true
+
+    # 2) Deterministisch aus dem Baum bauen (Version gepinnt, falls Tag bekannt)
+    local whl_dir="/tmp/meshmon-oh-wheel"
+    rm -rf "$whl_dir"; mkdir -p "$whl_dir"
+    local build_ok=0
+    if [ -n "$tag" ]; then
+        ( cd "$OPENHOP_DIR" && SETUPTOOLS_SCM_PRETEND_VERSION="$tag" \
+            "$OH_PY" -m pip wheel --no-deps -w "$whl_dir" ".[hardware]" ) >/dev/null 2>&1 && build_ok=1
+    else
+        ( cd "$OPENHOP_DIR" && "$OH_PY" -m pip wheel --no-deps -w "$whl_dir" ".[hardware]" ) >/dev/null 2>&1 && build_ok=1
+    fi
+
+    # 3) Wheel-INHALT verifizieren, dann installieren
+    if [ "$build_ok" = 1 ]; then
+        local whl
+        whl="$(ls "$whl_dir"/openhop_repeater-*.whl 2>/dev/null | head -1)"
+        if [ -n "$whl" ] && "$OH_PY" -m zipfile -l "$whl" 2>/dev/null | grep -q "repeater/main.py"; then
+            "$OH_PY" -m pip install --force-reinstall --no-deps "$whl" >/dev/null 2>&1
+            if "$OH_PY" -c "import repeater.main" 2>/dev/null; then
+                ok "Reparatur erfolgreich (neu gebaut aus $OPENHOP_DIR)"
+                return 0
+            fi
+        else
+            warn "Wheel ohne repeater/main.py — Build aus unvollständigem Baum?"
+        fi
+    else
+        warn "Wheel-Build fehlgeschlagen (Build-Tools? Netz?)."
+    fi
+
+    warn "Auto-Reparatur fehlgeschlagen. Manuell:"
+    warn "  git -C $OPENHOP_DIR restore ."
+    warn "  cd $OPENHOP_DIR && SETUPTOOLS_SCM_PRETEND_VERSION=<tag> \\"
+    warn "    $OH_PY -m pip wheel --no-deps -w /tmp/oh '.[hardware]'"
+    warn "  $OH_PY -m pip install --force-reinstall --no-deps /tmp/oh/openhop_repeater-*.whl"
+    return 1
 }
 
 latest_openhop_tag() {
@@ -440,9 +499,12 @@ openhop_fresh_install() {
     log "Offizielles manage.sh installieren (Still-Modus) …"
     if [ "$DRY_RUN" != 1 ]; then
         ( cd "$OPENHOP_DIR" && SILENT=1 ./manage.sh install ) \
-            || warn "manage.sh meldete Fehler — Installation ggf. unvollständig (Service-Start ohne Modem?). Wir patchen gleich und starten neu."
+            || warn "manage.sh meldete Fehler — Installation ggf. unvollständig (Service-Start ohne Modem?). Wir prüfen und reparieren gleich."
         OH_PY="$OPENHOP_DIR/venv/bin/python"
         [ -x "$OH_PY" ] || die "Open_Hop-venv nach Installation nicht auffindbar: $OH_PY"
+        # Verifikation + Auto-Repair (WP3: manage.sh-Pip-Schritt unzuverlässig,
+        # Klon-Bäume können unvollständig werden)
+        openhop_health_check "$tag"
     fi
     ok "Open_Hop installiert ($tag)"
 }
