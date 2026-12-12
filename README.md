@@ -31,6 +31,18 @@ Typ, Position). **Keine Nachrichteninhalte, keine Absendernamen,
 keine Rohpakete** — die Export-Queries sind im Code dokumentiert und
 durch Tests abgesichert.
 
+### Öffentliche Observer-Feeds (optional)
+
+Zusätzlich zum lokalen Export kann der Observer den Traffic an offene
+Community-Analysen melden (z. B. **meshcore-analyzer.eu** — EU-Standard
+seit 2026; der frühere Server meshcorenetz.de wurde zum 10.11.2026
+abgeschaltet). Dort erscheinen Karten, Pfad-Gesundheit und Coverage
+für alle. Der Uplink läuft über Open_Hops MQTT-Broker-Konfiguration
+(JWT-Authentifizierung über die vorhandene Knoten-Identität — kein
+Token-Management), ist **optional** und lässt sich pro Pakettyp filtern
+(`disallowed_packet_types`). Copy-Paste-Config, Privacy-Abwägungen und
+alle alternativen Ziele: **`docs/observer-feed.md`**.
+
 ## Architektur
 
 ```
@@ -110,6 +122,8 @@ geplant (`tests/generate_vectors.py`).
 
 ## Dokumentation
 
+- `docs/observer-feed.md` — Observer-Uplink an meshcore-analyzer.eu
+  & Co: Config, Privacy-Filter, Passiv-Warnung, alternatives Ziele
 - `docs/protokoll.md` — MeshCore-Wire-Format, Kanal-Keys,
   MAC-Auflösung, Transport-Codes *(in Arbeit)*
 - `docs/installation.md` *(in Arbeit)*
