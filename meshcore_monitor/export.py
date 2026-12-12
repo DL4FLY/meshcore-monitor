@@ -14,7 +14,8 @@ Ausgabe:
 
 Push (nur ausgehend, NAT-freundlich):
     python3 -m meshcore_monitor.export --config config.yaml --push
-    nutzt OpenSSH sftp-Batch (Ionos-Webhosting) oder rsync (VPS).
+    SFTP via Paramiko (Passwort oder Key, z. B. Ionos-Webhosting) oder
+    rsync (VPS). Paramiko wird lazy importiert — Tests laufen ohne es.
 
 Cron/Timer auf dem Pi: alle 15 min (siehe deploy/meshcore-monitor-export.*).
 """
@@ -23,9 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import shutil
 import subprocess
-import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
@@ -234,8 +233,6 @@ def push(cfg: dict, out_dir: str | Path) -> None:
         return
     host, user = tgt.get("host"), tgt.get("user")
     path, port = tgt.get("path", "/"), int(tgt.get("port", 22))
-    key = tgt.get("key") or None
-    pw_file = tgt.get("password_file")
     if not (host and user):
         raise SystemExit("export.target: host/user fehlen — "
                          "Snapshot wird nur lokal erzeugt")
@@ -244,25 +241,10 @@ def push(cfg: dict, out_dir: str | Path) -> None:
         raise SystemExit("Export-Ordner leer — nichts zu pushen")
 
     if method == "sftp":
-        if pw_file:
-            _push_sftp_expect(cfg, tgt, files, path, port)
-            return
-        # Key-Auth-Variante (kein Passwort)
-        remote = " ".join(f"put {f} {path.rstrip('/')}/{f.name}" for f in files)
-        batch = f"{remote}\nls -la {path}\n"
-        with tempfile.NamedTemporaryFile("w", suffix=".sftp", delete=False) as fh:
-            fh.write(batch)
-            batch_file = fh.name
-        cmd = ["sftp", "-P", str(port), "-b", batch_file]
-        if key:
-            cmd = ["sftp", "-i", key, "-P", str(port), "-b", batch_file]
-        cmd.append(f"{user}@{host}")
-        log.info("Push per SFTP (Key) nach %s@%s:%s", user, host, path)
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-        Path(batch_file).unlink(missing_ok=True)
-        if r.returncode != 0 or "denied" in (r.stderr + r.stdout).lower():
-            raise SystemExit(f"SFTP-Fehler: {(r.stderr or r.stdout).strip()[-400:]}")
+        _push_sftp_paramiko(tgt, files, path, port)
+        return
     elif method == "rsync":
+        key = tgt.get("key") or None
         cmd = ["rsync", "-az", "--delete", f"{out_dir}/", f"{user}@{host}:{path}"]
         if key:
             cmd = ["rsync", "-e", f"ssh -i {key}", "-az", "--delete",
@@ -276,93 +258,110 @@ def push(cfg: dict, out_dir: str | Path) -> None:
     log.info("Push OK")
 
 
-# Expect-Tvorlage für Passwort-SFTP (sshpass hatte Prompt-Sync-Probleme
-# gegen Ionos — expect ist hier verlässlich, beide Richtungen getestet).
-# SICHERHEIT: log_user 0 ab Zeile 1 — sonst kann der pty das gesendete
-# Passwort in die Ausgabe spiegeln (beobachtet 12.12.); Output wird erst für
-# den Verifikations-ls wieder eingeschaltet (_expect_step(show=True)).
-_EXPECT_SFTP = """\
-log_user 0
-set timeout 90
-set fh [open $env(MESHMON_PW_FILE) r]
-set pw [string trim [read $fh]]
-close $fh
-spawn sftp -P __PORT__ -o StrictHostKeyChecking=accept-new \
-    -o PreferredAuthentications=password -o PubkeyAuthentication=no __USER__@__HOST__
-expect {
-  -re {(?i)(password|passcode)} { send -- "$pw\\r"; exp_continue }
-  "sftp>" {}
-  timeout { puts "EXPECT-TIMEOUT"; exit 2 }
-  eof { puts "EXPECT-EOF"; exit 2 }
-}
-__COMMANDS__
-send "quit\\r"
-expect eof
-"""
+# SFTP-Push via Paramiko (seit WP4, 12.12.2026). Ersetzt die frühere
+# expect-Vorlage: keine pty-Passwort-Spiegelung mehr möglich, keine
+# Prompt-Sync-Probleme (sshpass/expect waren gegen Ionos flaky), ein
+# Datenweg statt drei. Die 3-Retry-Logik bleibt — die Ionos-Verbindung
+# ist teils flaky. Paramiko wird lazy importiert, damit die stdlib-only-
+# Tests (CI-Job „checks") ohne Third-Party-Pakete auskommen.
 
 
-def _expect_step(cmd: str, show: bool = False) -> str:
-    """Ein SFTP-Kommando + Prompt-Abwartung (robuster als Schuss-el-auseinander;
-    Ionos brach rapid-fire-Sends teils die Verbindung). show=True schaltet
-    die Expect-Ausgabe für diesen Schritt frei (nur für ls-Verifikation!)."""
-    prefix = "log_user 1\n" if show else ""
-    return (f'{prefix}send "{cmd}\\r"\n'
-            'expect {\n'
-            '  "sftp>" {}\n'
-            '  timeout { puts "EXPECT-TIMEOUT"; exit 3 }\n'
-            '  eof { puts "EXPECT-EOF-BEI-BEFEHL"; exit 3 }\n'
-            '}\n')
-
-
-def _push_sftp_expect(cfg, tgt, files, path: str, port: int) -> None:
-    import os
-    import time as _time
-    pw_file = str(Path(tgt["password_file"]).expanduser())
-    if not Path(pw_file).exists():
-        raise SystemExit(f"password_file fehlt: {pw_file}")
+def _push_sftp_paramiko(tgt: dict, files: list[Path], path: str, port: int) -> None:
+    host, user = tgt["host"], tgt["user"]
     base = path.rstrip("/")
     prefix = base + "/" if base else "/"
-    cmds = "".join(_expect_step(f"put {f} {prefix}{f.name}") for f in files)
-    cmds += _expect_step(f"ls -la {path}", show=True)
-    script = (_EXPECT_SFTP
-              .replace("__PORT__", str(port))
-              .replace("__HOST__", str(tgt["host"]))
-              .replace("__USER__", str(tgt["user"]))
-              .replace("__PATH__", path)
-              .replace("__COMMANDS__", cmds))
-    with tempfile.NamedTemporaryFile("w", suffix=".exp", delete=False) as fh:
-        fh.write(script)
-        script_path = fh.name
-    os.chmod(script_path, 0o600)
-    env = dict(os.environ, MESHMON_PW_FILE=pw_file)
-    log.info("Push per SFTP (expect) nach %s@%s:%s", tgt["user"], tgt["host"], path)
+
+    # Ziel-Zugangsdaten prüfen, BEVOR paramiko gebraucht wird (Tests).
+    key = tgt.get("key") or None
+    password = None
+    if not key:
+        pw_file = tgt.get("password_file")
+        if not pw_file:
+            raise SystemExit("export.target: weder `key` noch "
+                             "`password_file` gesetzt")
+        pw_path = Path(pw_file).expanduser()
+        if not pw_path.exists():
+            raise SystemExit(f"password_file fehlt: {pw_path}")
+        password = pw_path.read_text(encoding="utf-8").strip()
+
+    try:
+        import paramiko
+    except ImportError:
+        raise SystemExit("paramiko fehlt für export.target.method=sftp — "
+                         "pip install paramiko (siehe requirements.txt)")
+    logging.getLogger("paramiko").setLevel(logging.WARNING)  # Journal-Ruhe
 
     last_err = ""
-    try:
-        for attempt in range(1, 4):   # Ionos-Verbindung ist teils flaky → Retry
+    for attempt in range(1, 4):
+        client = paramiko.SSHClient()
+        client.load_system_host_keys()
+        # Wie das frühere StrictHostKeyChecking=accept-new: unbekannte
+        # Host-Schlüssel automatisch übernehmen (unattendierter Observer-
+        # Push, kein interaktiver Login).
+        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        try:
+            auth = ({"password": password, "allow_agent": False,
+                     "look_for_keys": False} if password is not None
+                    else {"key_filename": key})
+            client.connect(host, port=port, username=user, timeout=30,
+                           banner_timeout=30, auth_timeout=30, **auth)
+            transport = client.get_transport()
+            if transport:
+                transport.set_keepalive(15)   # tote Verbindungen früh merken
+            sftp = client.open_sftp()
             try:
-                r = subprocess.run(["expect", script_path], env=env,
-                                   capture_output=True, text=True, timeout=300)
-            except subprocess.TimeoutExpired:
-                last_err = "Timeout (300 s)"
-            else:
-                out = (r.stdout or "") + (r.stderr or "")
-                if r.returncode == 0 and "denied" not in out.lower():
-                    missing = [f.name for f in files if f.name not in out]
-                    if not missing:
-                        log.info("Push OK (%d Dateien, Versuch %d)",
-                                 len(files), attempt)
-                        return
-                    last_err = f"unvollständig, fehlen: {missing}"
-                else:
-                    last_err = f"rc={r.returncode}: {out.strip()[-200:]}"
-            log.warning("Push-Versuch %d/3 fehlgeschlagen (%s) — warte 20 s",
-                        attempt, last_err)
-            if attempt < 3:
-                _time.sleep(20)
-    finally:
-        Path(script_path).unlink(missing_ok=True)
+                chan = sftp.get_channel()
+                if chan is not None:
+                    chan.settimeout(120)      # Hang-Schutz pro SFTP-Operation
+                _ensure_remote_dir(sftp, path)
+                for f in files:
+                    sftp.put(str(f), prefix + f.name)
+                # Verifikation wie das frühere ls: da UND gleiche Größe
+                missing = [f.name for f in files
+                           if not _remote_ok(sftp, prefix + f.name, f)]
+                if not missing:
+                    log.info("Push OK (%d Dateien, Versuch %d)",
+                             len(files), attempt)
+                    return
+                last_err = f"unvollständig/falsche Größe: {missing}"
+            finally:
+                sftp.close()
+        except paramiko.AuthenticationException as e:
+            # Falsches Passwort/Key — Retries würden nichts ändern.
+            raise SystemExit(f"SFTP-Authentifizierung fehlgeschlagen: {e}")
+        except Exception as e:  # SSHException/socket/OSError — retry-würdig
+            last_err = f"{type(e).__name__}: {e}"
+        finally:
+            client.close()
+        log.warning("Push-Versuch %d/3 fehlgeschlagen (%s) — warte 20 s",
+                    attempt, last_err)
+        if attempt < 3:
+            time.sleep(20)
     raise SystemExit(f"SFTP-Fehler nach 3 Versuchen: {last_err}")
+
+
+def _ensure_remote_dir(sftp, path: str) -> None:
+    """Zielordner componentweise anlegen, falls er fehlt (Chroot-Root '/'
+    existiert immer; Unterordner-Pfade teils nicht)."""
+    base = path.rstrip("/")
+    if not base or base == "/":
+        return
+    absolute = base.startswith("/")
+    acc = ""
+    for part in (p for p in base.split("/") if p):
+        acc = acc + "/" + part if (absolute or acc) else part
+        try:
+            sftp.stat(acc)
+        except IOError:
+            sftp.mkdir(acc)
+
+
+def _remote_ok(sftp, remote_path: str, local: Path) -> bool:
+    """Remote-Datei vorhanden und byte-gleich zur lokalen?"""
+    try:
+        return sftp.stat(remote_path).st_size == local.stat().st_size
+    except IOError:
+        return False
 
 
 def main(argv=None):

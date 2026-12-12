@@ -1,6 +1,8 @@
 # Meshcore_Monitor — Abhängigkeiten (leichtgewichtig gehalten)
 paho-mqtt>=2.0,<3        # MQTT-Client für den Observer-Feed
 PyYAML>=6.0              # Konfiguration
+paramiko>=3.4            # SFTP-Push des öffentlichen Exports (Passwort/Key;
+                         # lazy importiert — Tests laufen auch ohne es)
 # Für spätere Web-UI und optionale Entschlüsselung:
 fastapi>=0.110
 uvicorn>=0.29

@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 from meshcore_monitor.db import MonitorDB
-from meshcore_monitor.export import collect
+from meshcore_monitor.export import collect, push
 from meshcore_monitor.ingest import Ingest
 
 HAVE_JINJA = importlib.util.find_spec("jinja2") is not None
@@ -82,6 +82,53 @@ class TestExportWhitelist(unittest.TestCase):
         self.assertIsInstance(data["matrix"], dict)
         self.assertIsInstance(data["nodes"], list)
         self.assertIn("labels", data["snr_hist"])
+
+
+class TestPushConfig(unittest.TestCase):
+    """push()-Konfigurationspfade — deterministisch, ohne Netzwerk/paramiko.
+
+    Paramiko wird erst NACH der Zugangsdaten-Prüfung lazy importiert;
+    diese Tests laufen deshalb auch im stdlib-only-CI-Job.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        out = Path(self.tmp.name) / "out"
+        out.mkdir()
+        (out / "data.json").write_text("{}", encoding="utf-8")
+        self.out = out
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _cfg(self, target: dict) -> dict:
+        return {"export": {"target": target}}
+
+    def test_method_none_is_noop(self):
+        push(self._cfg({"method": "none"}), self.out)   # wirft nicht
+
+    def test_missing_host_or_user(self):
+        with self.assertRaises(SystemExit):
+            push(self._cfg({"method": "sftp", "host": "", "user": "u"}), self.out)
+
+    def test_sftp_without_credentials(self):
+        with self.assertRaises(SystemExit) as cm:
+            push(self._cfg({"method": "sftp", "host": "h", "user": "u"}), self.out)
+        self.assertIn("password_file", str(cm.exception))
+
+    def test_sftp_password_file_missing(self):
+        gone = str(Path(self.tmp.name) / "gibts-nicht.pass")
+        cfg = self._cfg({"method": "sftp", "host": "h", "user": "u",
+                         "password_file": gone})
+        with self.assertRaises(SystemExit) as cm:
+            push(cfg, self.out)
+        self.assertIn("password_file fehlt", str(cm.exception))
+
+    def test_unknown_method(self):
+        with self.assertRaises(SystemExit) as cm:
+            push(self._cfg({"method": "telepathie", "host": "h", "user": "u"}),
+                 self.out)
+        self.assertIn("unbekannte Push-Methode", str(cm.exception))
 
 
 @unittest.skipUnless(HAVE_JINJA, "jinja2 fehlt (auf dem Pi vorhanden)")
