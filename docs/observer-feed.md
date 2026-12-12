@@ -72,6 +72,11 @@ sudo systemctl restart openhop-repeater
 journalctl -u openhop-repeater -f     # Broker-Verbindung: "connected"
 ```
 
+> **Erprobt 12.12.2026** (openhop_repeater 1.1.4, Observer „DB0HHS",
+> Region FKB): Verbindungsaufbau per JWT läuft ohne Konfiguration —
+> Observer erscheint innerhalb ~1 Minute „Online" auf
+> meshcore-analyzer.eu und zählt empfangene Pakete hoch.
+
 **Auth im Detail:** `use_jwt_auth: true` signiert das Broker-JWT mit
 der bereits vorhandenen Ed25519-Identität des Observers — kein
 Token-Management, keine Passwörter. Die Topics lauten

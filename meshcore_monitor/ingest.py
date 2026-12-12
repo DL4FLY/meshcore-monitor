@@ -111,16 +111,6 @@ class Ingest:
             out[str(name)] = kb
         return out
 
-        # Katalog (nur für Kandidaten-Anzeige unbekannter Hashes; nicht in der DB)
-        self.catalog: dict[int, list[tuple[str, str]]] = {}
-        cat_path = (cfg.get("features") or {}).get("catalog_path")
-        if cat_path and Path(cat_path).exists():
-            try:
-                self.catalog = ch.load_catalog(cat_path)
-                log.info("Katalog geladen: %s Hash-Bytes", len(self.catalog))
-            except (OSError, ValueError) as exc:
-                log.warning("Katalog nicht lesbar (%s): %s", cat_path, exc)
-
     # ---------------- Verarbeitung ----------------
 
     def process_packet(self, data: dict) -> dict:
@@ -232,7 +222,7 @@ class Ingest:
             try:
                 deleted = self.db.cleanup(self.retention_days)
                 if deleted:
-                    log.info("Retention: %b alte Pakete gelöscht", deleted)
+                    log.info("Retention: %d alte Pakete gelöscht", deleted)
             except Exception:
                 log.exception("Cleanup-Fehler")
 
