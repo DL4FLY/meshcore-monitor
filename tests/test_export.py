@@ -6,6 +6,7 @@ Läuft komplett ohne MQTT; jinja2 wird nur auf dem Pi benötigt
 import importlib.util
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -160,6 +161,66 @@ class TestExportRender(unittest.TestCase):
             render(data, td)
             self.assertTrue((Path(td) / "index.html").exists())
             self.assertTrue((Path(td) / "data.json").exists())
+
+
+class TestExportChannelDelivery(unittest.TestCase):
+    """Pfad-Analyse im öffentlichen Export: delivery-Daten pro
+    Matrix-Kanal — nur Aggregate, private Kanäle bleiben anonym."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db_path = str(Path(self.tmp.name) / "d.db")
+        self.db = MonitorDB(self.db_path)
+        for h3, name in (("a7be28", "HeinHertz"), ("dead01", "FremdRel")):
+            self.db.con.execute(
+                "INSERT INTO nodes (hash3, hash2, hash1, pubkey, name,"
+                " advert_count, last_seen) VALUES (?,?,?,?,?,1,1.0)",
+                (h3, h3[:4], int(h3[:2], 16), "pk-" + h3, name))
+        now = time.time()
+        for _ in range(2):
+            self.db.insert_packet({
+                "ts": now, "raw": "00", "valid": 1,
+                "path": ["a7be28", "dead01"], "upstream": "dead01",
+                "channel_hash": 0x5A, "region": "de-bw-ka"})
+        self.db.commit()
+
+    def tearDown(self):
+        self.db.close()
+        self.tmp.cleanup()
+
+    def _matrix_channel(self, data, h=0x5A):
+        return next(c for c in data["matrix"]["channels"] if c["hash"] == h)
+
+    def test_delivery_aggregates(self):
+        data = collect(self.db_path)
+        dl = self._matrix_channel(data)["delivery"]
+        self.assertEqual(dl["total"], 2)
+        self.assertEqual(dl["pathed"], 2)
+        rep = {r["name"]: r for r in dl["repeaters"]}
+        self.assertEqual(rep["HeinHertz"]["n"], 2)
+        self.assertEqual(rep["HeinHertz"]["direct"], 0)   # nie letzter Hop
+        self.assertEqual(rep["FremdRel"]["direct"], 2)    # immer letzter Hop
+        self.assertEqual(dl["origins"][0]["name"], "HeinHertz")   # path[0]
+        self.assertEqual(dl["chains"][0]["label"], "HeinHertz → FremdRel")
+        self.assertEqual(dl["chains"][0]["n"], 2)
+        # Zeitstempel sind vorgeformt — keine Roh-Floats im öffentlichen JSON
+        self.assertRegex(dl["chains"][0]["last"], r"^\d{2}\.\d{2}\. \d{2}:\d{2}$")
+
+    def test_private_channel_stays_anonym(self):
+        """MAC-aufgelöster PRIVATER Kanalname darf öffentlich nur als
+        0xNN auftauchen — delivery-Daten sind hash-keyed, ohne Namen."""
+        self.db.insert_packet({
+            "ts": time.time(), "raw": "00", "valid": 1,
+            "path": ["a7be28"], "upstream": "a7be28",
+            "channel_hash": 0x5A, "region": "de-bw-ka",
+            "channel_mac_name": "Pinguinkolonie"})
+        self.db.commit()
+        data = collect(self.db_path, private_names={"Pinguinkolonie"})
+        mch = self._matrix_channel(data)
+        self.assertEqual(mch["label"], "0x5a")
+        self.assertFalse(mch["resolved"])
+        self.assertEqual(mch["delivery"]["pathed"], 3)
+        self.assertNotIn("Pinguinkolonie", json.dumps(data))
 
 
 if __name__ == "__main__":

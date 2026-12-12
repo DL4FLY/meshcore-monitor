@@ -248,11 +248,48 @@ function renderNodesTable() {
     </table>`;
 }
 
+/* Pfad-Analyse (öffentlicher Snapshot): Herkunft (path[0]), liefernde
+   Repeater und häufigste Ketten — alles Aggregate aus
+   DATA.matrix.channels[].delivery (erzeugt in export.py collect()).
+   Keine Inhalte/Absender/Rohpakete; Namen stammen aus offenen Adverts. */
+function deliveryPanels(dl) {
+  const nameCell = e => `${esc(e.name)}${e.name !== e.hash ? ` <span class="dim">${esc(e.hash)}</span>` : ''}`;
+  const sub = t => `<h3 style="margin:12px 0 6px;font-size:13px;color:var(--dim)">${t}</h3>`;
+  const origins = (dl.origins || []).map(o =>
+    `<tr><td>${nameCell(o)}</td><td class="num">${o.n}</td><td class="num">${fmt(o.pct)}</td></tr>`).join('');
+  const repeaters = (dl.repeaters || []).map(r =>
+    `<tr><td>${nameCell(r)}</td><td class="num">${r.n}</td><td class="num">${fmt(r.pct)}</td>` +
+    `<td class="num">${r.direct || '–'}</td><td class="dim">${esc(r.last || '–')}</td></tr>`).join('');
+  const chains = (dl.chains || []).map(c =>
+    `<tr><td>${esc(c.label)} <span class="dim">→ Observer</span></td>` +
+    `<td class="num">${c.n}</td><td class="dim">${esc(c.last || '–')}</td></tr>`).join('');
+  return `
+  <div class="panel" style="overflow-x:auto">
+    <h2>Pfad-Analyse — Herkunft &amp; Lieferung</h2>
+    <div class="note" style="margin:0 0 4px">${dl.pathed} von ${dl.total} Paketen mit Pfad
+      · ${dl.empty} ohne Pfad (Direktempfang)${dl.capped ? ' · Scan-Deckel erreicht — Zahlen unterschätzt' : ''}</div>
+    <div class="grid2">
+      <div>${sub('Woher — erster Repeater im Pfad')}
+        <table><tr><th>Repeater</th><th class="num">Pakete</th><th class="num">Anteil</th></tr>
+        ${origins || '<tr><td colspan="3" class="dim">keine Pfad-Herkunft im Fenster</td></tr>'}</table></div>
+      <div>${sub('Wer leitet — alle Repeater im Pfad')}
+        <table><tr><th>Repeater</th><th class="num">Pakete</th><th class="num">Anteil</th>
+          <th class="num">direkt*</th><th>zuletzt</th></tr>
+        ${repeaters || '<tr><td colspan="5" class="dim">keine Pfad-Daten im Fenster</td></tr>'}</table>
+        <div class="note">* direkt = letzter Vorleiter zum Observer · Name mit ? = mehrdeutiger 1-Byte-Hash</div></div>
+    </div>
+    ${sub('Häufigste Pfade')}
+    <table><tr><th>Pfad (senderseitig → observerseitig)</th><th class="num">Pakete</th><th>zuletzt</th></tr>
+    ${chains || '<tr><td colspan="3" class="dim">keine Pfade im Fenster</td></tr>'}</table>
+  </div>`;
+}
+
 function viewChannel(h) {
   const info = channelInfo(h);
   const stat = channelStat(h);
   const regs = channelRegions(h);
   const tot = regs.reduce((s, r) => s + r.n, 0) || 1;
+  const dl = matrixRow(h)?.delivery || null;
   app.innerHTML = `
   <a class="back" href="#matrix">← zurück zur Matrix</a>
   <div class="cards">
@@ -271,7 +308,8 @@ function viewChannel(h) {
     </table>
     <div class="note">${info.resolved ? '✓ Kanal per MAC eindeutig aufgelöst.'
       : 'Hash noch nicht aufgelöst — Name/Key unbekannt (Kandidaten ggf. im Live-Dashboard).'}</div>
-  </div>`;
+  </div>
+  ${dl ? deliveryPanels(dl) : ''}`;
 }
 
 function viewRegion(name) {

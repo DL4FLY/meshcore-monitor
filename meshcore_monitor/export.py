@@ -34,8 +34,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from .analysis import (origin_stats, packet_snr_values, snr_histogram,
-                       station_stats)
+from .analysis import (origin_stats, packet_snr_values, path_delivery_stats,
+                       snr_histogram, station_stats)
 from .db import MonitorDB
 from .ingest import load_config
 
@@ -174,6 +174,20 @@ def collect(db_path: str | Path, hours: int = 168, private_names=None) -> dict:
                       "cells": mat[h], "tot": ch_tot[h]}
                      for h in sorted(ch_tot, key=lambda h: -ch_tot[h])[:15]],
     }
+
+    # Pfad-Analyse pro Matrix-Kanal (Whitelist-Frage geprüft: das sind
+    # Aggregat-Metadaten über Pfad-Strukturen — Repeater-Namen aus
+    # offenen Adverts, Zählwerte, Ketten. Keine Inhalte, keine Absender,
+    # keine Rohpakete; private Kanäle bleiben über ch_label anonym.)
+    for c in data["matrix"]["channels"]:
+        d = path_delivery_stats(con, since, where="channel_hash = ?",
+                                args=[c["hash"]], limit_repe=8,
+                                limit_origin=5, limit_chain=5)
+        for e in d["repeaters"] + d["chains"]:
+            if e.get("last"):
+                e["last"] = datetime.fromtimestamp(
+                    e["last"]).strftime("%d.%m. %H:%M")
+        c["delivery"] = d
 
     # Knoten (offene Advert-Infos) + Signal-Statistik
     agg = station_stats(con, since)

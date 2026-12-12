@@ -65,6 +65,19 @@ jobs:
               print("OK", t.name)
           EOF
 
+      # Inline-JS der öffentlichen Snapshot-App (export.html) Syntax-
+      # prüfen — sie läuft clientseitig und steckt in keinem Test.
+      - name: JS-Syntax (öffentliche App)
+        run: |
+          python - <<'EOF'
+          import re
+          t = open("meshcore_monitor/templates/export.html").read()
+          js = re.search(r"<script>\n(.*)</script>", t, re.S).group(1)
+          js = js.replace("{{ data | tojson }}", "{}").replace("{{ site | tojson }}", "{}")
+          open("/tmp/export_app.js", "w").write(js)
+          EOF
+          node --check /tmp/export_app.js && echo "JS-Syntax OK"
+
   checks:
     name: Stdlib-only + Shell-Syntax
     runs-on: ubuntu-latest
