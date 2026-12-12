@@ -90,9 +90,11 @@ run() {
 }
 
 # ---------------- Rückfragen ----------------
-# portable Namefield-Zuweisung (funktioniert mit bash 3.2+; %q escaped
-# Sonderzeichen, eval ist damit sicher)
-set_var() { eval "$1=\$(printf '%q' \"\$2\")"; }
+# portable, injection-sichere dynamische Zuweisung (bash 3.2+):
+# Here-String (KEIN Pipe — Pipes liefen in Subshells und verworfen
+# die Zuweisung!), read weist den Wert der benannten Variable zu.
+# Aufruf:  set_var NAME "wert"
+set_var() { IFS= read -r "$1" <<< "$2" || true; }
 
 ask() {   # ask VAR "Frage" "default"
     local __var="$1" __frage="$2" __default="$3" __val
@@ -114,7 +116,11 @@ ask_yn() {  # ask_yn VAR "Frage" j|n  → VAR=yes|no
     local __var="$1" __frage="$2" __default="$3" __val __hint
     [ "$__default" = j ] && __hint="J/n" || __hint="j/N"
     if [ "$NONINTERACTIVE" = 1 ]; then
-        if [ "$__default" = j ]; then set_var "$__var" yes; else set_var "$__var" no; fi
+        if [ "$__default" = j ]; then
+            set_var "$__var" yes
+        else
+            set_var "$__var" no
+        fi
         return
     fi
     while true; do
@@ -195,22 +201,26 @@ preflight() {
 
 # ---------------- Rückfragen ----------------
 detect_xiao() {
+    # beide Globs können dasselbe Gerät treffen → Dedup über realpath;
+    # Treffer als ZEILEN separiert führen (nicht leeren-getrennt)
     local d real
-    local found=""
+    local found="" reals=""
     for d in /dev/serial/by-id/usb-Seeed*nRF52840* /dev/serial/by-id/*nRF52840*if00; do
         [ -e "$d" ] || continue
         real="$(readlink -f "$d" 2>/dev/null || echo "$d")"
-        case " $found " in *" $real "*) continue ;; esac
-        found="$found $real|$d"
+        if [ -n "$reals" ] && printf '%s\n' "$reals" | grep -Fxq -- "$real"; then
+            continue
+        fi
+        if [ -n "$reals" ]; then reals="$reals"$'\n'; fi
+        reals="${reals}${real}"
+        if [ -n "$found" ]; then found="$found"$'\n'; fi
+        found="${found}${real}|${d}"
     done
-    found="${found# }"
-    if [ -z "$found" ]; then
-        return 0
-    fi
+    [ -n "$found" ] || return 0
     local count
-    count="$(printf '%s\n' "$found" | wc -l | tr -d ' ')"
+    count="$(printf '%s\n' "$found" | grep -c .)"
     if [ "$count" = 1 ]; then
-        XIAO_DETECTED="${found#*|}"
+        XIAO_DETECTED="$(printf '%s\n' "$found" | sed 's/^.*|//')"
     else
         log "Mehrere KISS-Modems gefunden:"
         local i=1 line
@@ -219,7 +229,9 @@ detect_xiao() {
         done <<< "$found"
         local wahl
         ask wahl "Nummer" 1
-        XIAO_DETECTED="$(printf '%s\n' "$found" | sed -n "${wahl}p" | sed 's/.*|//')"
+        case "$wahl" in ''|*[!0-9]*) wahl=1 ;; esac
+        { [ "$wahl" -ge 1 ] && [ "$wahl" -le "$count" ]; } || wahl=1
+        XIAO_DETECTED="$(printf '%s\n' "$found" | sed -n "${wahl}p" | sed 's/^.*|//')"
     fi
 }
 

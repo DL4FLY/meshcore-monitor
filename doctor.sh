@@ -270,8 +270,9 @@ elif [ -z "${REMOTE_HOSTS:-}" ]; then
 else
     while IFS= read -r h; do
         [ -z "$h" ] && continue
-        # Alle A-Records prüfen (Cloudflare & Co rotieren zwischen IPs)
-        ips="$(getent hosts "$h" 2>/dev/null | awk '{print $1}' | paste -sd'|' -)"
+        # Alle Addressfamilien prüfen (getent hosts liefert je nach
+        # Resolver nur v6 ODER v4 — ahosts nimmt beide, Duplicates raus)
+        ips="$(getent ahosts "$h" 2>/dev/null | awk '{print $1}' | sort -u | paste -sd'|' -)"
         if [ -z "$ips" ]; then
             warn "$h: DNS nicht auflösbar"
         elif ss -tn state established 2>/dev/null | grep -Eq "$ips|$h"; then
