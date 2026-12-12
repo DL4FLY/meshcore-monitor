@@ -17,6 +17,11 @@ config.yaml
 *.pass
 Password.txt
 filezilla_*.xml
+config.yaml.bak-*
+
+# --- Daten-Intake (Community-Zuflüsse; landet nach Verifikation in
+#     config.yaml/KONTEXT — nicht Teil des Repos) ---
+Kanäle.txt
 
 # --- Private Projektdoku (Schul-Kontext, Betriebs-Details) ---
 KONTEXT.md
