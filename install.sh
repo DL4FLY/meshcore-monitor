@@ -385,6 +385,15 @@ openhop_detect() {
         log "Keine Installation gefunden — frische Installation (neuester Release-Tag)."
     fi
     ok "Modus: $OPENHOP_MODE"
+    # Gesundheits-Gate: ist das Paket im venv überhaupt importierbar?
+    # (Fängt unvollständige manage.sh-Installationen — venv da, Paket fehlt)
+    if [ -n "$OH_PY" ] && [ "$DRY_RUN" != 1 ]; then
+        if ! "$OH_PY" -c "import repeater" 2>/dev/null; then
+            warn "Open_Hop-Paket 'repeater' ist im venv NICHT importierbar!"
+            warn "Reparatur: cd $OPENHOP_DIR && SILENT=1 ./manage.sh install"
+            warn "(falls pip an Build-Tools scheitert: apt install -y build-essential python3-dev)"
+        fi
+    fi
 }
 
 latest_openhop_tag() {
