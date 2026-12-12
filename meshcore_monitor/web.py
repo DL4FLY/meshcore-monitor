@@ -20,8 +20,9 @@ from fastapi.templating import Jinja2Templates
 
 from . import channels as ch_mod
 from .advert import NODE_TYPE_NAMES
-from .analysis import (origin_stats, packet_snr_values as pk_values,
-                       snr_histogram as _snr_histogram,
+from .analysis import (node_variant_maps, origin_stats,
+                       packet_snr_values as pk_values, path_delivery_stats,
+                       path_label, snr_histogram as _snr_histogram,
                        station_stats as _station_stats)
 from .db import MonitorDB
 from .ingest import Ingest, load_config
@@ -418,7 +419,10 @@ def matrix(request: Request, hours: int = 24, ch: str | None = None,
             f"""SELECT COALESCE(hash_count,0) h, COUNT(*) n FROM packets
                 WHERE valid=1 AND ts > ? AND {where}
                 GROUP BY h ORDER BY h""", [since] + args).fetchall()
-        origins = origin_stats(con, since, limit=10, where=where, args=args)
+        # Pfad-Analyse: Herkunft (path[0]) + alle leitenden Repeater +
+        # häufigste Ketten (für Kanal- UND Region-Drill-down identisch)
+        delivery = path_delivery_stats(con, since, where=where, args=args)
+        maps = node_variant_maps(con)
         stats = con.execute(
             f"""SELECT COUNT(*) n, COUNT(DISTINCT pkey_hash) msgs,
                        ROUND(AVG(snr),1) snr, ROUND(AVG(hash_count),1) hops
@@ -437,8 +441,9 @@ def matrix(request: Request, hours: int = 24, ch: str | None = None,
                             else "Kanäle darin",
             "hops_labels": [str(r["h"]) for r in hops],
             "hops_data": [r["n"] for r in hops],
-            "origins": origins,
+            "delivery": delivery,
             "samples": [dict(r, upstream_name=_resolve(r["upstream"], names_map),
+                             path_lbl=path_label(r["path"], maps),
                              chan=ch_label(r["channel_hash"])
                              if r["channel_hash"] is not None else "–")
                         for r in samples],

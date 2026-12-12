@@ -84,21 +84,59 @@
 </div>
 
 <div class="panel">
-  <h2>Herkunft (Pfad-Ursprünge)</h2>
-  <table>
-    <tr><th>Repeater</th><th class="num">Pakete</th></tr>
-    {% for o in origins %}
-    <tr><td>{{ o.name }} <span class="dim">{{ o.hash[:6] }}</span></td>
-        <td class="num">{{ o.n }}</td></tr>
-    {% endfor %}
-  </table>
+  <h2>Pfad-Analyse — Herkunft &amp; Lieferung</h2>
+  <p class="dim" style="margin:0 0 10px">{{ delivery.pathed }} von {{ delivery.total }}
+    Paketen mit Pfad · {{ delivery.empty }} ohne Pfad (Direktempfang)
+    {%- if delivery.capped %} · ⚠ Scan-Deckel erreicht — Zahlen unterschätzt{% endif %}</p>
+  <div class="grid2">
+    <div style="overflow-x:auto">
+      <h3 style="margin:0 0 6px;font-size:14px">Woher — erster Repeater im Pfad</h3>
+      <table>
+        <tr><th>Repeater</th><th class="num">Pakete</th><th class="num">Anteil</th></tr>
+        {% for o in delivery.origins %}
+        <tr><td>{{ o.name }} <span class="dim">{{ o.hash }}</span></td>
+            <td class="num">{{ o.n }}</td><td class="num">{{ o.pct }} %</td></tr>
+        {% endfor %}
+      </table>
+    </div>
+    <div style="overflow-x:auto">
+      <h3 style="margin:0 0 6px;font-size:14px">Wer leitet — alle Repeater im Pfad</h3>
+      <table>
+        <tr><th>Repeater</th><th class="num">Pakete</th><th class="num">Anteil</th>
+            <th class="num">direkt*</th><th>zuletzt</th></tr>
+        {% for r in delivery.repeaters %}
+        <tr><td>{{ r.name }} <span class="dim">{{ r.hash }}</span></td>
+            <td class="num">{{ r.n }}</td><td class="num">{{ r.pct }} %</td>
+            <td class="num">{{ r.direct if r.direct else '–' }}</td>
+            <td class="dim">{{ fmt_ts(r.last) }}</td></tr>
+        {% endfor %}
+      </table>
+      <p class="dim" style="margin:6px 0 0">* direkt = letzter Vorleiter zum Observer
+        · Name mit ? = mehrdeutiger 1-Byte-Hash</p>
+    </div>
+  </div>
+  <h3 style="margin:14px 0 6px;font-size:14px">Häufigste Pfade</h3>
+  {% if delivery.chains %}
+  <div style="overflow-x:auto">
+    <table>
+      <tr><th>Pfad (senderseitig → observerseitig)</th><th class="num">Pakete</th><th>zuletzt</th></tr>
+      {% for c in delivery.chains %}
+      <tr><td>{{ c.label }} <span class="dim">→ Observer</span></td>
+          <td class="num">{{ c.n }}</td><td class="dim">{{ fmt_ts(c.last) }}</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+  {% else %}
+  <p class="dim" style="margin:0">Keine Pfade im Zeitfenster.</p>
+  {% endif %}
 </div>
 
 <div class="panel" style="overflow-x:auto">
   <h2>Letzte Pakete</h2>
   <table>
     <tr><th>Zeit</th><th>Typ</th><th>Region</th><th class="num">Hops</th>
-        <th class="num">SNR</th><th class="num">RSSI</th><th>Ursprung</th></tr>
+        <th class="num">SNR</th><th class="num">RSSI</th><th>Ursprung</th>
+        <th>Pfad</th></tr>
     {% for s in samples %}
     <tr>
       <td class="dim">{{ fmt_ts(s.ts) }}</td>
@@ -108,6 +146,7 @@
       <td class="num">{{ '%.1f'|format(s.snr) if s.snr is not none else '–' }}</td>
       <td class="num">{{ '%.0f'|format(s.rssi) if s.rssi is not none else '–' }}</td>
       <td>{{ s.upstream_name }}</td>
+      <td class="dim" style="font-size:12px">{{ s.path_lbl or '–' }}</td>
     </tr>
     {% endfor %}
   </table>
@@ -149,21 +188,59 @@
 </div>
 
 <div class="panel">
-  <h2>Herkunft (Pfad-Ursprünge)</h2>
-  <table>
-    <tr><th>Repeater</th><th class="num">Pakete</th></tr>
-    {% for o in origins %}
-    <tr><td>{{ o.name }} <span class="dim">{{ o.hash[:6] }}</span></td>
-        <td class="num">{{ o.n }}</td></tr>
-    {% endfor %}
-  </table>
+  <h2>Pfad-Analyse — Herkunft &amp; Lieferung</h2>
+  <p class="dim" style="margin:0 0 10px">{{ delivery.pathed }} von {{ delivery.total }}
+    Paketen mit Pfad · {{ delivery.empty }} ohne Pfad (Direktempfang)
+    {%- if delivery.capped %} · ⚠ Scan-Deckel erreicht — Zahlen unterschätzt{% endif %}</p>
+  <div class="grid2">
+    <div style="overflow-x:auto">
+      <h3 style="margin:0 0 6px;font-size:14px">Woher — erster Repeater im Pfad</h3>
+      <table>
+        <tr><th>Repeater</th><th class="num">Pakete</th><th class="num">Anteil</th></tr>
+        {% for o in delivery.origins %}
+        <tr><td>{{ o.name }} <span class="dim">{{ o.hash }}</span></td>
+            <td class="num">{{ o.n }}</td><td class="num">{{ o.pct }} %</td></tr>
+        {% endfor %}
+      </table>
+    </div>
+    <div style="overflow-x:auto">
+      <h3 style="margin:0 0 6px;font-size:14px">Wer leitet — alle Repeater im Pfad</h3>
+      <table>
+        <tr><th>Repeater</th><th class="num">Pakete</th><th class="num">Anteil</th>
+            <th class="num">direkt*</th><th>zuletzt</th></tr>
+        {% for r in delivery.repeaters %}
+        <tr><td>{{ r.name }} <span class="dim">{{ r.hash }}</span></td>
+            <td class="num">{{ r.n }}</td><td class="num">{{ r.pct }} %</td>
+            <td class="num">{{ r.direct if r.direct else '–' }}</td>
+            <td class="dim">{{ fmt_ts(r.last) }}</td></tr>
+        {% endfor %}
+      </table>
+      <p class="dim" style="margin:6px 0 0">* direkt = letzter Vorleiter zum Observer
+        · Name mit ? = mehrdeutiger 1-Byte-Hash</p>
+    </div>
+  </div>
+  <h3 style="margin:14px 0 6px;font-size:14px">Häufigste Pfade</h3>
+  {% if delivery.chains %}
+  <div style="overflow-x:auto">
+    <table>
+      <tr><th>Pfad (senderseitig → observerseitig)</th><th class="num">Pakete</th><th>zuletzt</th></tr>
+      {% for c in delivery.chains %}
+      <tr><td>{{ c.label }} <span class="dim">→ Observer</span></td>
+          <td class="num">{{ c.n }}</td><td class="dim">{{ fmt_ts(c.last) }}</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+  {% else %}
+  <p class="dim" style="margin:0">Keine Pfade im Zeitfenster.</p>
+  {% endif %}
 </div>
 
 <div class="panel" style="overflow-x:auto">
   <h2>Letzte Pakete</h2>
   <table>
     <tr><th>Zeit</th><th>Typ</th><th>Kanal</th><th class="num">Hops</th>
-        <th class="num">SNR</th><th class="num">RSSI</th><th>Ursprung</th></tr>
+        <th class="num">SNR</th><th class="num">RSSI</th><th>Ursprung</th>
+        <th>Pfad</th></tr>
     {% for s in samples %}
     <tr>
       <td class="dim">{{ fmt_ts(s.ts) }}</td>
@@ -173,6 +250,7 @@
       <td class="num">{{ '%.1f'|format(s.snr) if s.snr is not none else '–' }}</td>
       <td class="num">{{ '%.0f'|format(s.rssi) if s.rssi is not none else '–' }}</td>
       <td>{{ s.upstream_name }}</td>
+      <td class="dim" style="font-size:12px">{{ s.path_lbl or '–' }}</td>
     </tr>
     {% endfor %}
   </table>

@@ -117,6 +117,31 @@ def origin_stats(con, since: float, limit: int = 10,
         params += list(args or [])
     q += " GROUP BY upstream ORDER BY n DESC LIMIT 300"
     rows = con.execute(q, params).fetchall()
+    maps = node_variant_maps(con)
+    merged: dict[str, dict] = {}
+    for r in rows:
+        h = (r["upstream"] or "").lower()
+        node = _resolve_hash(h, maps)
+        if node is not None:
+            key = node["hash3"]
+            name = node["name"] or key
+        else:
+            key = h
+            name = h[:6]
+        e = merged.setdefault(key, {"name": name, "hash": key, "n": 0})
+        e["n"] += r["n"]
+    return sorted(merged.values(), key=lambda x: -x["n"])[:limit]
+
+
+# ------------------------------------------------ Pfad-Analyse (Herkunft/Lieferung)
+
+def node_variant_maps(con):
+    """(m3, m2, m1) — Varianten-Maps für die Hash-Auflösung über die
+    Knotentabelle.
+
+    m3: 6-Zeichen-Hash → Knoten-Zeile; m2: 4-Zeichen → Zeile (erster
+    gewinnt); m1: 2-Zeichen → Zeilen-LISTE (1 Byte kann mehrdeutig sein —
+    mehrere Knoten teilen sich den Erstbyte)."""
     nodes = con.execute(
         "SELECT hash1, hash2, hash3, name FROM nodes").fetchall()
     m3 = {r["hash3"]: r for r in nodes}
@@ -127,25 +152,136 @@ def origin_stats(con, since: float, limit: int = 10,
             m2.setdefault(r["hash2"], r)
         if r["hash1"] is not None:
             m1.setdefault(f"{r['hash1']:02x}", []).append(r)
+    return m3, m2, m1
 
-    merged: dict[str, dict] = {}
+
+def _resolve_hash(h: str, maps):
+    """Hash-String (2/4/6 Hex-Zeichen) → Knoten-Zeile oder None.
+
+    1 Byte wird nur aufgelöst, wenn exakt EIN Knoten den Erstbyte trägt
+    (sonst mehrdeutig → None, siehe Test test_ambiguous_single_byte)."""
+    m3, m2, m1 = maps
+    h = (h or "").lower()
+    if len(h) == 6:
+        return m3.get(h)
+    if len(h) == 4:
+        return m2.get(h)
+    if len(h) == 2:
+        cands = m1.get(h, [])
+        if len(cands) == 1:
+            return cands[0]
+    return None
+
+
+def _path_entry(h: str, maps) -> tuple[str, str, str, bool]:
+    """Ein Pfad-Hash → (Schlüssel, Label, Anzeige-Hash, mehrdeutig?).
+
+    Der Schlüssel ist der kanonische Aggregations-Schlüssel: aufgelöst →
+    hash3 des Knotens; mehrdeutiger 1-Byte-Hash → '0xNN'; sonst der
+    Roh-Hash (bleibt damit ehrlich einzeln statt willkürlich zugeordnet)."""
+    h = (h or "").lower()
+    node = _resolve_hash(h, maps)
+    if node is not None:
+        return (node["hash3"], node["name"] or node["hash3"],
+                node["hash3"], False)
+    if len(h) == 2 and len(maps[2].get(h, [])) > 1:
+        return "0x" + h, f"0x{h}?", h, True
+    return h, h[:6], h[:6], False
+
+
+def path_label(path, maps) -> str:
+    """Pfad (JSON-String oder Liste) → 'Name A → Name B → …'.
+
+    Ungültig/leer → leerer String. Unaufgelöste Hashes bleiben 0xNN bzw.
+    0xNN? (mehrdeutig)."""
+    if isinstance(path, str):
+        try:
+            path = json.loads(path or "[]")
+        except ValueError:
+            return ""
+    return " → ".join(_path_entry(h, maps)[1] for h in (path or []))
+
+
+def path_delivery_stats(con, since: float, where: str | None = None, args=None,
+                        limit_repe: int = 15, limit_origin: int = 8,
+                        limit_chain: int = 8,
+                        row_cap: int = 50000) -> dict:
+    """Herkunfts- & Lieferungs-Analyse aus den gespeicherten Pfaden.
+
+    Richtung: path[0] = senderseitig erster Repeater, letztes Element =
+    direkter Vorleiter zum Observer. Drei Aggregationen in einem Lauf
+    (Fenster ab `since`, optional per `where`/`args` gefiltert — z. B.
+    channel_hash = ? oder region = ?):
+
+    * ``origins``   — path[0]: „Woher kommt das?"
+    * ``repeaters`` — jede Position im Pfad (mit Hash-Varianten-Merge):
+                      „Welche Repeater leiten das?" — ``direct`` = wie
+                      oft war dieser Knoten der letzte Vorleiter?
+    * ``chains``    — häufigste normalisierte Pfad-Ketten.
+
+    Pakete ohne Pfad (DIREKT-Route) werden übersprungen, aber gezählt
+    (``empty``). ``row_cap`` begrenzt den Scan (neueste zuerst); wird er
+    erreicht, warnt ``capped: True``, dass die Zahlen unterschätzt sind."""
+    cond = "valid=1 AND ts > ?"
+    params: list = [since]
+    if where:
+        cond += f" AND {where}"
+        params += list(args or [])
+    total = con.execute(
+        f"SELECT COUNT(*) n FROM packets WHERE {cond}", params).fetchone()["n"]
+    rows = con.execute(
+        f"SELECT ts, path FROM packets WHERE {cond} ORDER BY ts DESC LIMIT ?",
+        params + [row_cap]).fetchall()
+
+    maps = node_variant_maps(con)
+    repeaters: dict[str, dict] = {}
+    origins: dict[str, dict] = {}
+    chains: dict[tuple, dict] = {}
+    pathed = empty = 0
+
     for r in rows:
-        h = (r["upstream"] or "").lower()
-        node = None
-        if len(h) == 6:
-            node = m3.get(h)
-        elif len(h) == 4:
-            node = m2.get(h)
-        elif len(h) == 2:
-            cands = m1.get(h, [])
-            if len(cands) == 1:      # 1 Byte ist mehrdeutig → nur bei exakt 1 Treffer
-                node = cands[0]
-        if node is not None:
-            key = node["hash3"]
-            name = node["name"] or key
-        else:
-            key = h
-            name = h[:6]
-        e = merged.setdefault(key, {"name": name, "hash": key, "n": 0})
-        e["n"] += r["n"]
-    return sorted(merged.values(), key=lambda x: -x["n"])[:limit]
+        try:
+            path = json.loads(r["path"] or "[]")
+        except (TypeError, ValueError):
+            path = []
+        if not path:
+            empty += 1
+            continue
+        pathed += 1
+        entries = [_path_entry(h, maps) for h in path]
+        last_i = len(entries) - 1
+        ts = r["ts"] or 0.0
+        for i, (key, label, disp, amb) in enumerate(entries):
+            e = repeaters.get(key)
+            if e is None:
+                e = repeaters[key] = {"name": label, "hash": disp, "n": 0,
+                                      "direct": 0, "last": 0.0,
+                                      "ambiguous": amb}
+            e["n"] += 1
+            e["last"] = max(e["last"], ts)
+            if i == last_i:
+                e["direct"] += 1
+            if i == 0:
+                o = origins.get(key)
+                if o is None:
+                    o = origins[key] = {"name": label, "hash": disp, "n": 0}
+                o["n"] += 1
+        ck = tuple(e[0] for e in entries)
+        c = chains.get(ck)
+        if c is None:
+            c = chains[ck] = {"label": " → ".join(e[1] for e in entries),
+                              "n": 0, "last": 0.0}
+        c["n"] += 1
+        c["last"] = max(c["last"], ts)
+
+    denom = pathed or 1
+    rep_out = sorted(repeaters.values(), key=lambda x: -x["n"])[:limit_repe]
+    for e in rep_out:
+        e["pct"] = round(100 * e["n"] / denom, 1)
+    org_out = sorted(origins.values(), key=lambda x: -x["n"])[:limit_origin]
+    for e in org_out:
+        e["pct"] = round(100 * e["n"] / denom, 1)
+    chain_out = sorted(chains.values(), key=lambda x: -x["n"])[:limit_chain]
+    return {"total": total, "pathed": pathed, "empty": empty,
+            "capped": len(rows) >= row_cap,
+            "repeaters": rep_out, "origins": org_out, "chains": chain_out}

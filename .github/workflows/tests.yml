@@ -52,6 +52,19 @@ jobs:
       - name: Web-Modul-Smoke-Import
         run: python -c "import meshcore_monitor.web"
 
+      # Jinja2-Templates kompilieren — Syntaxfehler sofort hier sehen,
+      # nicht erst beim ersten Seitenaufruf auf dem Pi.
+      - name: Template-Kompilierung
+        run: |
+          python - <<'EOF'
+          from pathlib import Path
+          from jinja2 import Environment, FileSystemLoader
+          env = Environment(loader=FileSystemLoader("meshcore_monitor/templates"))
+          for t in sorted(Path("meshcore_monitor/templates").glob("*.html")):
+              env.get_template(t.name)
+              print("OK", t.name)
+          EOF
+
   checks:
     name: Stdlib-only + Shell-Syntax
     runs-on: ubuntu-latest

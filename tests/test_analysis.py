@@ -6,7 +6,8 @@ import time
 import unittest
 from pathlib import Path
 
-from meshcore_monitor.analysis import origin_stats
+from meshcore_monitor.analysis import (node_variant_maps, origin_stats,
+                                       path_delivery_stats, path_label)
 from meshcore_monitor.db import MonitorDB
 
 
@@ -69,6 +70,106 @@ class TestOriginStats(unittest.TestCase):
         self.assertEqual(stats[0]["n"], 1)
         db.close()
         tmp.cleanup()
+
+
+class TestPathDeliveryStats(unittest.TestCase):
+    """Pfad-Analyse (Herkunft/Lieferung) für den Matrix-Drill-down."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = MonitorDB(str(Path(self.tmp.name) / "t.db"))
+        _node(self.db, "a7be28", "HeinHertz")
+        _node(self.db, "dead01", "FremdRel")
+        self.now = time.time()
+
+    def tearDown(self):
+        self.db.close()
+        self.tmp.cleanup()
+
+    def _pk(self, path, **kw):
+        self.db.insert_packet({
+            "ts": self.now, "raw": "00", "valid": 1, "path": path,
+            "upstream": kw.pop("upstream", path[-1] if path else None), **kw})
+        self.db.commit()
+
+    def test_variant_merge_origins_direct_chains(self):
+        """1/2/3-Byte-Varianten desselben Knotens müssen in origins,
+        Repeaters UND Ketten zusammenfallen."""
+        self._pk(["a7be28", "dead01"])
+        self._pk(["a7be", "dead"])      # 2-Byte-Varianten
+        self._pk(["a7", "de"])          # 1-Byte-Varianten (eindeutig hier)
+        d = path_delivery_stats(self.db.con, self.now - 3600)
+        self.assertEqual(d["total"], 3)
+        self.assertEqual(d["pathed"], 3)
+        self.assertEqual(d["empty"], 0)
+        repeaters = {r["name"]: r for r in d["repeaters"]}
+        self.assertEqual(set(repeaters), {"HeinHertz", "FremdRel"})
+        self.assertEqual(repeaters["HeinHertz"]["n"], 3)
+        self.assertEqual(repeaters["HeinHertz"]["pct"], 100.0)
+        self.assertEqual(repeaters["HeinHertz"]["direct"], 0)   # nie letzter Hop
+        self.assertEqual(repeaters["FremdRel"]["direct"], 3)    # immer letzter Hop
+        origins = {o["name"]: o for o in d["origins"]}
+        self.assertEqual(origins["HeinHertz"]["n"], 3)          # path[0] = Herkunft
+        self.assertNotIn("FremdRel", origins)
+        self.assertEqual(len(d["chains"]), 1)                   # eine normalisierte Kette
+        self.assertEqual(d["chains"][0]["n"], 3)
+        self.assertEqual(d["chains"][0]["label"], "HeinHertz → FremdRel")
+
+    def test_empty_paths_counted_separately(self):
+        """DIREKT-Pakete (ohne Pfad) gehören nicht in die Pfad-Statistik,
+        werden aber ausgewiesen (total vs. pathed/empty)."""
+        self._pk(["a7be28", "dead01"])
+        self._pk([])
+        d = path_delivery_stats(self.db.con, self.now - 3600)
+        self.assertEqual(d["total"], 2)
+        self.assertEqual(d["pathed"], 1)
+        self.assertEqual(d["empty"], 1)
+        self.assertEqual(d["chains"][0]["label"], "HeinHertz → FremdRel")
+
+    def test_where_filter(self):
+        self._pk(["a7be28"], channel_hash=0x5A)
+        self._pk(["dead01"], channel_hash=0x04)
+        d = path_delivery_stats(self.db.con, self.now - 3600,
+                                where="channel_hash = ?", args=[0x5A])
+        self.assertEqual(d["pathed"], 1)
+        self.assertEqual(d["origins"][0]["name"], "HeinHertz")
+        self.assertEqual(d["total"], 1)
+
+    def test_unresolved_and_ambiguous_hashes(self):
+        """Unbekannte Hashes bleiben ehrlich einzeln; ein mehrdeutiger
+        1-Byte-Hash (mehrere Knoten mit selbem Erstbyte) wird NICHT
+        einem willkürlich zugeordnet, sondern als '0xNN?' ausgewiesen."""
+        _node(self.db, "ab0001", "NodeA")
+        _node(self.db, "ab0002", "NodeB")     # gleicher Erstbyte 0xab
+        self._pk(["ff0102", "ab"])
+        d = path_delivery_stats(self.db.con, self.now - 3600)
+        by_name = {r["name"]: r for r in d["repeaters"]}
+        self.assertEqual(by_name["ff0102"]["n"], 1)       # unbekannt → Hex-Label
+        self.assertFalse(by_name["ff0102"]["ambiguous"])
+        self.assertIn("0xab?", by_name)                   # mehrdeutig markiert
+        self.assertTrue(by_name["0xab?"]["ambiguous"])
+        self.assertEqual(by_name["0xab?"]["n"], 1)
+        self.assertNotIn("NodeA", by_name)                # keine Willkür-Zuordnung
+        self.assertIn("0xab?", d["chains"][0]["label"])
+
+    def test_chain_ordering_and_limits(self):
+        """Häufigste Kette zuerst; Limits werden eingehalten."""
+        for _ in range(3):
+            self._pk(["a7be28", "dead01"])
+        self._pk(["dead01", "a7be28"])       # andere Richtung = eigene Kette
+        d = path_delivery_stats(self.db.con, self.now - 3600, limit_chain=1)
+        self.assertEqual(len(d["chains"]), 1)
+        self.assertEqual(d["chains"][0]["label"], "HeinHertz → FremdRel")
+        self.assertEqual(d["chains"][0]["n"], 3)
+
+    def test_path_label_helper(self):
+        maps = node_variant_maps(self.db.con)
+        self.assertEqual(path_label('["a7be28", "dead01"]', maps),
+                         "HeinHertz → FremdRel")
+        self.assertEqual(path_label(["a7be28"], maps), "HeinHertz")
+        self.assertEqual(path_label(None, maps), "")
+        self.assertEqual(path_label([], maps), "")
+        self.assertEqual(path_label("kein-json", maps), "")
 
 
 if __name__ == "__main__":
