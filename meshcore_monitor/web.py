@@ -63,6 +63,8 @@ def _init() -> dict:
             pass
 
     _state.update(cfg=cfg, db=db, hash_names=hash_names, catalog=catalog)
+    # Site-Branding für alle Templates (base.html-Footer etc.)
+    templates.env.globals["site"] = cfg.get("site") or {}
     return _state
 
 

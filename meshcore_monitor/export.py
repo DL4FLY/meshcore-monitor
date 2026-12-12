@@ -201,13 +201,14 @@ def sqlite_connect(db_path):
 
 # ---------------------------------------------------------------- render
 
-def render(data: dict, out_dir: str | Path) -> None:
+def render(data: dict, out_dir: str | Path, site: dict | None = None) -> None:
     from jinja2 import Environment, FileSystemLoader  # lazy (Mac-Tests)
     env = Environment(loader=FileSystemLoader(str(TEMPLATE.parent)),
                       autoescape=True)
     # Das Template ist eine kleine JS-App: ALLES kommt aus dem eingebetteten
     # Datenobjekt (DATA) — Jinja macht hier bewusst fast nichts.
-    html = env.get_template("export.html").render(data=data)
+    # Ausnahme: site-Branding (Name/Observer/Region) aus config.yaml.
+    html = env.get_template("export.html").render(data=data, site=site or {})
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     (out / "index.html").write_text(html, encoding="utf-8")
@@ -370,7 +371,7 @@ def main(argv=None):
     db_path = (cfg.get("database") or {}).get("path", "data/monitor.db")
     out_dir = exp.get("dir", "export")
     data = collect(db_path, hours=args.hours)
-    render(data, out_dir)
+    render(data, out_dir, cfg.get("site") or {})
     log.info("Export geschrieben: %s (index.html + data.json, %d Knoten, "
              "%d Kanäle)", out_dir, len(data["nodes"]), len(data["channels"]))
     if args.push:

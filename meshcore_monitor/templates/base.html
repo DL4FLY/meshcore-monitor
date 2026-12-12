@@ -63,7 +63,7 @@
     <a href="/nodes" class="{{ 'active' if request.url.path.startswith('/nodes') else '' }}">Knoten</a>
     <a href="/changes" class="{{ 'active' if request.url.path.startswith('/changes') else '' }}">Änderungen</a>
   </nav>
-  <span class="dim" style="margin-left:auto">Observer: Heinrich-Hertz-Schule (DB0HHS) · Netz Karlsruhe</span>
+  <span class="dim" style="margin-left:auto">{% if site and site.name %}Observer: {{ site.name }}{% if site.observer %} ({{ site.observer }}){% endif %}{% if site.region %} · {{ site.region }}{% endif %}{% else %}MeshCore Observer{% endif %}</span>
 </header>
 <main>
 {% block content %}{% endblock %}

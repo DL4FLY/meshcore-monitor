@@ -58,6 +58,13 @@ web:
   host: 0.0.0.0            # Dashboard-Bind-Adresse — Zugriff per
   port: 8081               # Firewall/VPN/LAN einschränken!
 
+site:
+  # Anzeige-Branding für Dashboard + öffentlicher Export (optional).
+  # Leer lassen → generische Anzeige "MeshCore Observer".
+  name: ""        # z. B. "Heinrich-Hertz-Schule" oder "KA-Mesh-Gruppe"
+  observer: ""    # z. B. "DB0HHS" (Observer-Rufzeichen/-ID)
+  region: ""      # z. B. "Netz Karlsruhe"
+
 export:
   # Öffentlicher Snapshot — WHITELIST: nur Aggregate + Knoteninfos aus
   # Adverts. Rohpakete, Inhalte und Absendernamen verlassen den Host nie.

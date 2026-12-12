@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MeshCore Monitor — Netz Karlsruhe (Live-Monitor)</title>
+<title>MeshCore Monitor{% if site and site.region %} — {{ site.region }}{% endif %} (Live-Monitor)</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
 <style>
   :root { --bg:#f6f8fa; --card:#ffffff; --border:#d8dee4; --text:#1f2328;
@@ -72,11 +72,12 @@
   Generiert von Meshcore_Monitor (Observer Raspberry Pi + XIAO nRF52840, passiv).
   Veröffentlichung: ausschließlich aggregierte Metadaten (Zählwerte, Kanäle,
   Regionen, Hops, Signalstatistik, öffentliche Advert-Infos der Knoten) —
-  keine Nachrichteninhalte, keine Absendernamen. Rohdaten bleiben lokal an der Schule.
+  keine Nachrichteninhalte, keine Absendernamen. Rohdaten bleiben lokal auf dem Observer-Host.
 </footer>
 
 <script>
 const DATA = {{ data | tojson }};
+const SITE = {{ site | tojson }};
 const app = document.getElementById('app');
 const charts = {};
 
@@ -314,8 +315,11 @@ function route() {
 }
 window.addEventListener('hashchange', route);
 
+const OBS_LABEL = SITE.name
+  ? `Observer: ${SITE.name}${SITE.observer ? ` (${SITE.observer})` : ''}`
+  : 'MeshCore Observer';
 document.getElementById('subhead').textContent =
-  `Observer: Heinrich-Hertz-Schule (DB0HHS) · Stand: ${DATA.generated}` +
+  `${OBS_LABEL} · Stand: ${DATA.generated}` +
   ` · Fenster: ${DATA.window_hours} h · nur Aggregate, keine Inhaltsdaten`;
 route();
 </script>

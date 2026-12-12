@@ -23,6 +23,7 @@
 #
 # Env-Variablen (überspringen Rückfragen / erlauben Unattended-Betrieb):
 #   OBSERVER_NAME  IATA_CODE  FREQ_MHZ  SF  BW  CR
+#   SITE_NAME      SITE_REGION
 #   XIAO_PORT      WEB_PORT   INSTALL_DIR  SERVICE_USER
 #   OWNER  EMAIL
 #   FEED_ANALYZER_EU=yes|no  FEED_MAPPER=yes|no  FEED_LETSMESH_EU=yes|no
@@ -51,6 +52,8 @@ RADIO_BW="${BW:-62500}"
 RADIO_CR="${CR:-8}"
 XIAO_PORT="${XIAO_PORT:-}"
 WEB_PORT="${WEB_PORT:-8081}"
+SITE_NAME="${SITE_NAME:-}"
+SITE_REGION="${SITE_REGION:-}"
 INSTALL_DIR="${INSTALL_DIR:-/opt/meshcore-monitor}"
 SERVICE_USER="${SERVICE_USER:-meshmon}"
 OWNER="${OWNER:-}"
@@ -253,6 +256,13 @@ collect_answers() {
         err "Muss genau 3 Buchstaben/Ziffern sein."
     done
 
+    if [ -z "$SITE_NAME" ]; then
+        ask SITE_NAME "Anzeigename für Dashboard/Export (z. B. Schule/Verein/Gruppe)" "$OBSERVER_NAME"
+    fi
+    if [ -z "$SITE_REGION" ]; then
+        ask SITE_REGION "Regions-Anzeige (optional, z. B. 'Netz Karlsruhe')" ""
+    fi
+
     ask FREQ_MHZ "Frequenz in MHz (EU/UK-Narrow: 869.618)" "$FREQ_MHZ"
     awk "BEGIN{exit !($FREQ_MHZ > 400 && $FREQ_MHZ < 1000)}" \
         || die "Frequenz $FREQ_MHZ MHz unplausibel (erwartet 400–1000)."
@@ -321,6 +331,7 @@ collect_answers() {
     log ""
     printf '%sZusammenfassung:%s\n' "$C_B" "$C_0"
     log "  Observer:  $OBSERVER_NAME (IATA $IATA_CODE)"
+    log "  Branding:  ${SITE_NAME}${SITE_REGION:+ · $SITE_REGION}"
     log "  Funk:      ${FREQ_MHZ} MHz, SF$RADIO_SF, BW$RADIO_BW, CR$RADIO_CR — $XIAO_PORT"
     log "  Feeds:     $(feeds_summary)"
     log "  Monitor:   $INSTALL_DIR (User $SERVICE_USER, Web-Port $WEB_PORT)"
@@ -755,6 +766,11 @@ regions:
 
 features:
   catalog_path: seed/channels-unique.json
+
+site:
+  name: "$SITE_NAME"
+  observer: "$OBSERVER_NAME"
+  region: "$SITE_REGION"
 
 web:
   host: 0.0.0.0
