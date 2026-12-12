@@ -787,6 +787,18 @@ EOF
         ok "config.yaml erzeugt"
     elif [ "$DRY_RUN" != 1 ]; then
         warn "config.yaml existiert bereits — bleibt unverändert (Update-Pfad)."
+        # Branding nachreichen, falls in der bestehenden Config noch
+        # kein site-Block steht (sonst würde die Antwort ins Leere
+        # laufen — wir fragen ja schon nach dem Anzeigenamen)
+        if ! grep -q '^site:' "$INSTALL_DIR/config.yaml"; then
+            {
+                printf '\nsite:\n'
+                printf '  name: "%s"\n' "$SITE_NAME"
+                printf '  observer: "%s"\n' "$OBSERVER_NAME"
+                printf '  region: "%s"\n' "$SITE_REGION"
+            } >> "$INSTALL_DIR/config.yaml"
+            ok "site-Block (Branding: ${SITE_NAME}) in bestehende config.yaml ergänzt"
+        fi
     fi
 
     run mkdir -p "$INSTALL_DIR/data" "$INSTALL_DIR/export"
