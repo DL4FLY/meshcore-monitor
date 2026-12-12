@@ -115,6 +115,10 @@ CREATE TABLE IF NOT EXISTS changes (
     note   TEXT NOT NULL,
     author TEXT
 );
+CREATE TABLE IF NOT EXISTS channel_names (
+    name     TEXT PRIMARY KEY,
+    added_at REAL NOT NULL
+);
 """
 
 
@@ -217,6 +221,28 @@ class MonitorDB:
                  adv.latitude, adv.longitude, ts, snr, rssi, adv.hash3),
             )
         self._maybe_commit()
+
+    # ---------------- Kanalnamen im Betrieb (Tabelle channel_names) ----
+
+    def list_runtime_channels(self) -> list[str]:
+        """Im Betrieb (Web-UI) ergänzte Kanalnamen, in Eingabe-Reihenfolge."""
+        return [r[0] for r in self.con.execute(
+            "SELECT name FROM channel_names ORDER BY added_at")]
+
+    def add_runtime_channel(self, name: str) -> bool:
+        """Ergänzt einen Kanalnamen (Hashtag-Ableitung happens in ingest);
+        False, wenn er schon vorhanden ist."""
+        cur = self.con.execute(
+            "INSERT OR IGNORE INTO channel_names (name, added_at) VALUES (?, ?)",
+            (name, time.time()))
+        self.commit()
+        return cur.rowcount > 0
+
+    def remove_runtime_channel(self, name: str) -> bool:
+        cur = self.con.execute("DELETE FROM channel_names WHERE name = ?",
+                               (name,))
+        self.commit()
+        return cur.rowcount > 0
 
     def resolve_node_name(self, path_hash_hex: str) -> str | None:
         """Löst einen Pfad-Hash (1–3 Byte Hex) über die Knotentabelle auf."""

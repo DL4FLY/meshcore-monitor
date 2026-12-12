@@ -88,9 +88,16 @@ const fmt = (v, d = 1) => (v === null || v === undefined) ? '–' : Number(v).to
 
 function channelInfo(h) {
   h = String(h);
-  return DATA.channels.find(c => String(c.channel_hash) === h)
-      || DATA.matrix.channels.find(c => String(c.hash) === h)
-      || { label: '0x' + Number(h).toString(16).padStart(2, '0'), resolved: false };
+  const rows = DATA.channels.filter(c => String(c.channel_hash) === h);
+  const names = rows.map(c => c.name).filter(Boolean);
+  const m = DATA.matrix.channels.find(c => String(c.hash) === h);
+  return {
+    label: m ? m.label
+      : (names.length ? names.join(' / ')
+         : '0x' + Number(h).toString(16).padStart(2, '0')),
+    resolved: names.length > 0,
+    rows
+  };
 }
 function matrixRow(h) {
   return DATA.matrix.channels.find(c => String(c.hash) === String(h));
@@ -115,7 +122,16 @@ function regionSum() {
   return DATA.matrix.channels.reduce((s, c) => s + c.tot, 0) || 1;
 }
 function channelStat(h) {
-  return DATA.channels.find(c => String(c.channel_hash) === String(h)) || null;
+  // Mehrere Kanalnamen können auf einem Hash liegen → aggregieren
+  const rows = DATA.channels.filter(c => String(c.channel_hash) === String(h));
+  if (!rows.length) return null;
+  const n = rows.reduce((s, c) => s + c.n, 0);
+  const msgs = rows.reduce((s, c) => s + c.msgs, 0);
+  const wh = rows.reduce((s, c) => s + (c.avg_hops || 0) * c.n, 0);
+  const ws = rows.reduce((s, c) => s + (c.avg_snr || 0) * c.n, 0);
+  return { n, msgs,
+           avg_hops: n ? Math.round((wh / n) * 10) / 10 : null,
+           avg_snr: n ? Math.round((ws / n) * 10) / 10 : null };
 }
 
 function destroyCharts() {
@@ -290,11 +306,14 @@ function viewChannel(h) {
   const regs = channelRegions(h);
   const tot = regs.reduce((s, r) => s + r.n, 0) || 1;
   const dl = matrixRow(h)?.delivery || null;
+  const cardTitle = info.rows.length > 1
+      ? "Hash 0x" + Number(h).toString(16).padStart(2, "0")
+      : esc(info.label);
   app.innerHTML = `
   <a class="back" href="#matrix">← zurück zur Matrix</a>
   <div class="cards">
     <div class="card"><div class="v">${stat ? stat.n : (matrixRow(h)?.tot ?? '–')}</div>
-      <div class="l">Pakete auf ${esc(info.label)} (${DATA.window_hours} h)</div></div>
+      <div class="l">Pakete auf ${cardTitle} (${DATA.window_hours} h)</div></div>
     ${stat ? `<div class="card"><div class="v">${stat.msgs}</div><div class="l">dedupl. Meldungen</div></div>
     <div class="card"><div class="v">${fmt(stat.avg_hops)}</div><div class="l">Hops Ø</div></div>
     <div class="card"><div class="v">${fmt(stat.avg_snr)}</div><div class="l">SNR Ø (dB)</div></div>` : ''}
@@ -307,8 +326,15 @@ function viewChannel(h) {
       '<tr><td colspan="3" class="dim">keine Transport-Flood-Pakete mit Regionalcode</td></tr>'}
     </table>
     <div class="note">${info.resolved ? '✓ Kanal per MAC eindeutig aufgelöst.'
-      : 'Hash noch nicht aufgelöst — Name/Key unbekannt (Kandidaten ggf. im Live-Dashboard).'}</div>
-  </div>
+      : 'Hash noch nicht aufgelöst — Name/Key unbekannt (Kandidaten ggf. im Live-Dashboard).'}</div></div>
+  ${info.rows.length ? `<div class="panel"><h2>Namens-Aufteilung auf diesem Hash</h2>
+    <table><tr><th>Kanal</th><th class="num">%</th><th class="num">Pakete</th>
+      <th class="num">Meldungen</th></tr>
+    ${info.rows.map(c => `<tr><td>${esc(c.label)}${c.name ? ' ✓' : ''}</td>
+      <td class="num">${c.pct}</td><td class="num">${c.n}</td>
+      <td class="num">${c.msgs}</td></tr>`).join('')}</table>
+    <div class="note">Gleicher Kanal-Hash, getrennter MAC-Nachweis — „(gemischt)" =
+      Pakete ohne MAC-Treffer auf diesem Hash.</div></div>` : ''}
   ${dl ? deliveryPanels(dl) : ''}`;
 }
 

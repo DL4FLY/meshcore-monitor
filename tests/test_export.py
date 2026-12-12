@@ -223,5 +223,56 @@ class TestExportChannelDelivery(unittest.TestCase):
         self.assertNotIn("Pinguinkolonie", json.dumps(data))
 
 
+class TestChannelNameSplit(unittest.TestCase):
+    """Kanal-Übersicht im Export: kollidierende Hashes werden pro
+    MAC-Name getrennt ausgewiesen; anonyme Pakete bilden eine
+    „(gemischt)"-Zeile; Roh-Namen tauchen nirgends auf."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db_path = str(Path(self.tmp.name) / "d.db")
+        self.db = MonitorDB(self.db_path)
+        now = time.time()
+        rows = [("#test-bw", 2), ("#karlsruhe", 1), (None, 1)]
+        for i, (nm, n) in enumerate(rows):
+            for _ in range(n):
+                self.db.insert_packet({
+                    "ts": now + i, "raw": "00", "valid": 1,
+                    "path": ["a7be28"], "upstream": "a7be28",
+                    "channel_hash": 0x5A, "region": "de-bw",
+                    "channel_mac_name": nm})
+        self.db.commit()
+
+    def tearDown(self):
+        self.db.close()
+        self.tmp.cleanup()
+
+    def test_rows_split_by_name(self):
+        data = collect(self.db_path, private_names={"Pinguinkolonie"})
+        by_label = {c["label"]: c for c in data["channels"]
+                    if c["channel_hash"] == 0x5A}
+        self.assertEqual(by_label["#test-bw"]["n"], 2)
+        self.assertTrue(by_label["#test-bw"]["resolved"])
+        self.assertEqual(by_label["#karlsruhe"]["n"], 1)
+        self.assertEqual(by_label["0x5a (gemischt)"]["n"], 1)
+        self.assertFalse(by_label["0x5a (gemischt)"]["resolved"])
+        # kein Roh-Name-Feld in den exported rows
+        for c in data["channels"]:
+            self.assertNotIn("channel_mac_name", c)
+
+    def test_private_name_never_in_rows(self):
+        self.db.insert_packet({
+            "ts": time.time(), "raw": "00", "valid": 1,
+            "channel_hash": 0x5A, "channel_mac_name": "Pinguinkolonie"})
+        self.db.commit()
+        data = collect(self.db_path, private_names={"Pinguinkolonie"})
+        blob = json.dumps(data)
+        self.assertNotIn("Pinguinkolonie", blob)
+        gemischt = [c for c in data["channels"]
+                    if c["label"] == "0x5a (gemischt)"]
+        # anonyme Zeile (1) + privatisierte Zeile (1) — beide „gemischt"
+        self.assertEqual(sum(c["n"] for c in gemischt), 2)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

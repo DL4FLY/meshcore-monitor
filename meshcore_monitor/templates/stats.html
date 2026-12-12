@@ -54,7 +54,7 @@
         <th class="num">SNR Ø</th><th>häufigster Ursprung</th><th>zuletzt</th></tr>
     {% for c in channels %}
     <tr>
-      <td><a href="/matrix?hours={{ hours }}&ch={{ '%02x'|format(c['channel_hash']) }}">{{ c['label'] }}</a></td>
+      <td><a href="/matrix?hours={{ hours }}&ch={{ '%02x'|format(c['channel_hash']) }}{{ '&name=' ~ c['gname']|urlencode if c['gname'] else '' }}">{{ c['label'] }}</a></td>
       <td class="num">{{ '%.1f' | format(100 * c['n'] / ctot) if ctot else '–' }} %</td>
       <td class="num">{{ c['n'] }}</td>
       <td class="num">{{ c['msgs'] }}</td>

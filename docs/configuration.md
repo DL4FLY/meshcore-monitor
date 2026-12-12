@@ -41,7 +41,17 @@ Vollständige Referenz — alle Blöcke, alle Schlüssel, Defaults in Klammern.
 **MAC-Verifikation**: Eine Meldung bekommt einen Namen nur, wenn ihre
 MAC zum abgeleiteten Key passt. Kanäle mit gleichem Hash-Byte werden so
 sauber getrennt — und fremder Traffic auf einem geteilten Hash erhält
-gar keinen Namen.
+gar keinen Namen. In allen Übersichtstabellen (Dashboard, Auswertung,
+Matrix, öffentlicher Snapshot) wird deshalb **pro Kanalname eine eigene
+Zeile** geführt; Pakete ohne MAC-Treffer auf einem benannten Hash
+erscheinen in einer eigenen `0xNN (gemischt)`-Zeile.
+
+**Kanalnamen im Betrieb ergänzen:** Über die Dashboard-Seite **Kanäle**
+(`/channels`) lassen sich zusätzliche Kanalnamen ohne Service-Neustart
+hinzufügen oder entfernen. Gespeicherte Altdaten werden beim Ergänzen
+sofort per MAC nachträglich aufgelöst; neue Pakete greifen die Namen
+innerhalb von ~20 s auf. (Nur in der `config.yaml` gepflegte Namen
+erfordern einen Neustart.)
 
 ## `regions` — Transport-Code-Auflösung
 

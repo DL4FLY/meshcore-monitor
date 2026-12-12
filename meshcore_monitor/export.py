@@ -132,16 +132,35 @@ def collect(db_path: str | Path, hours: int = 168, private_names=None) -> dict:
            FROM packets WHERE ts > ? AND valid=1 AND type_name IS NOT NULL
            GROUP BY type_name ORDER BY n DESC""", (since,)).fetchall()]
 
-    data["channels"] = []
-    for r in con.execute(
-            """SELECT channel_hash, COUNT(*) n, COUNT(DISTINCT pkey_hash) msgs,
+    # Kanal-Übersicht: PRO MAC-NAME getrennt (Kollisions-Auflösung —
+    # Nutzer-Wunsch 12.12.). Private Namen bleiben anonym; ein Hash mit
+    # benannten und unbenannten Paketen zeigt beide Zeilen, die anonyme
+    # als „0xNN (gemischt)".
+    priv_set = frozenset(private_names or ())
+    ch_group_rows = con.execute(
+            """SELECT channel_hash, channel_mac_name, COUNT(*) n,
+                      COUNT(DISTINCT pkey_hash) msgs,
                       ROUND(AVG(hash_count),1) avg_hops, ROUND(AVG(snr),1) avg_snr
                FROM packets WHERE ts > ? AND valid=1 AND channel_hash IS NOT NULL
-               GROUP BY channel_hash ORDER BY n DESC LIMIT 20""",
-            (since,)).fetchall():
+               GROUP BY channel_hash, channel_mac_name
+               ORDER BY n DESC LIMIT 30""",
+            (since,)).fetchall()
+    named_hashes = {r["channel_hash"] for r in ch_group_rows
+                    if r["channel_mac_name"] and r["channel_mac_name"] not in priv_set}
+    data["channels"] = []
+    for r in ch_group_rows:
         d = dict(r)
-        d["label"] = ch_label(r["channel_hash"])
-        d["resolved"] = r["channel_hash"] in exact
+        nm = r["channel_mac_name"]
+        nm = nm if (nm and nm not in priv_set) else None
+        d.pop("channel_mac_name", None)   # Rohname darf nie exportiert werden
+        d["name"] = nm
+        d["resolved"] = bool(nm)
+        if nm:
+            d["label"] = nm
+        elif r["channel_hash"] in named_hashes:
+            d["label"] = f"0x{r['channel_hash']:02x} (gemischt)"
+        else:
+            d["label"] = ch_label(r["channel_hash"])
         data["channels"].append(d)
     tot_ch = sum(c["n"] for c in data["channels"]) or 1
     for c in data["channels"]:

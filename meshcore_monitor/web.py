@@ -19,13 +19,15 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from . import channels as ch_mod
+from . import enrich
 from .advert import NODE_TYPE_NAMES
-from .analysis import (node_variant_maps, origin_stats,
+from .analysis import (channel_group_label, node_variant_maps, origin_stats,
                        packet_snr_values as pk_values, path_delivery_stats,
                        path_label, snr_histogram as _snr_histogram,
                        station_stats as _station_stats)
 from .db import MonitorDB
 from .ingest import Ingest, load_config
+from urllib.parse import quote
 
 CONFIG_PATH = Path(os.environ.get("MESHMON_CONFIG", "config.yaml"))
 TEMPLATES_DIR = Path(__file__).parent / "templates"
@@ -63,7 +65,9 @@ def _init() -> dict:
         except (OSError, ValueError):
             pass
 
-    _state.update(cfg=cfg, db=db, hash_names=hash_names, catalog=catalog)
+    _state.update(cfg=cfg, db=db, hash_names=hash_names, catalog=catalog,
+                  private_names=set(static.keys()), pub_key=pub_key,
+                  static=static, config_known=list(known))
     # Site-Branding für alle Templates (base.html-Footer etc.)
     templates.env.globals["site"] = cfg.get("site") or {}
     return _state
@@ -151,15 +155,18 @@ def dashboard(request: Request):
            FROM packets WHERE ts > ? GROUP BY h ORDER BY MIN(ts)""",
         (now - 2 * 86400,)).fetchall()
 
-    # Kanal-Tabelle: Aggregat über messages (dedupliziert) + Rohpakete
+    # Kanal-Tabelle: Aggregat über messages (dedupliziert) + Rohpakete.
+    # Kollidierende Hashes werden PRO MAC-NAME getrennt ausgewiesen
+    # (Nutzer-Wunsch 12.12.); unbenannte Pakete bilden eine eigene Gruppe.
     channel_rows = con.execute(
-        """SELECT channel_hash,
+        """SELECT channel_hash, channel_name,
                   COUNT(*) packets,
                   SUM(copies) copies,
                   COUNT(DISTINCT pkey_hash) msgs,
                   MIN(hops_min) hops_min, MAX(hops_max) hops_max,
                   MAX(last_ts) last_ts
-           FROM messages GROUP BY channel_hash ORDER BY msgs DESC LIMIT 30"""
+           FROM messages GROUP BY channel_hash, channel_name
+           ORDER BY msgs DESC LIMIT 30"""
     ).fetchall()
 
     # Regionen aus Paketen (24 h)
@@ -172,7 +179,9 @@ def dashboard(request: Request):
     origins = origin_stats(con, day_ago, limit=12)
 
     # Unbekannte Kanal-Hashes (Kandidaten aus Katalog schon im Label)
-    exact_names = _exact_channel_names(con)
+    priv = st["private_names"]
+    named_hashes = {r["channel_hash"] for r in channel_rows
+                    if r["channel_name"] and r["channel_name"] not in priv}
     unknown = [r["channel_hash"] for r in channel_rows
                if r["channel_hash"] not in st["hash_names"] and r["channel_hash"] is not None]
 
@@ -183,9 +192,13 @@ def dashboard(request: Request):
         "last_status": last_status,
         "hourly_labels": [r["h"] for r in hourly],
         "hourly_data": [r["n"] for r in hourly],
-        "channels": [dict(r, label=(exact_names[r["channel_hash"]] + " ✓"
-                                    if r["channel_hash"] in exact_names
-                                    else _channel_label(r["channel_hash"])))
+        "channels": [dict(r,
+                          gname=(r["channel_name"]
+                                 if r["channel_name"] and r["channel_name"] not in priv
+                                 else None),
+                          label=channel_group_label(r["channel_hash"],
+                                                    r["channel_name"],
+                                                    named_hashes, priv))
                      for r in channel_rows],
         "regions": region_rows,
         "origins": origins,
@@ -290,7 +303,7 @@ def stats(request: Request, hours: int = 24):
     con = _db().con
     since = time.time() - hours * 3600
     names = _node_names()
-    exact = _exact_channel_names(con)
+    st = _init()
 
     # Paketarten
     types = con.execute(
@@ -305,24 +318,37 @@ def stats(request: Request, hours: int = 24):
         """SELECT COALESCE(hash_count, 0) h, COUNT(*) n FROM packets
            WHERE ts > ? AND valid=1 GROUP BY h ORDER BY h""", (since,)).fetchall()
 
-    # Kanal-Aggregat (exakte Namen, wo MAC-aufgelöst)
+    # Kanal-Aggregat (exakte Namen, wo MAC-aufgelöst) — pro Kanalname
+    # getrennt (Kollisionen), unbenannte Pakete als eigene Gruppe
     ch_rows = con.execute(
-        """SELECT channel_hash, COUNT(*) n, COUNT(DISTINCT pkey_hash) msgs,
+        """SELECT channel_hash, channel_mac_name, COUNT(*) n,
+                  COUNT(DISTINCT pkey_hash) msgs,
                   ROUND(AVG(hash_count),1) avg_hops, MAX(hash_count) max_hops,
                   ROUND(AVG(snr),1) avg_snr, MAX(ts) last_ts
            FROM packets WHERE ts > ? AND valid=1 AND channel_hash IS NOT NULL
-           GROUP BY channel_hash ORDER BY n DESC LIMIT 25""", (since,)).fetchall()
+           GROUP BY channel_hash, channel_mac_name
+           ORDER BY n DESC LIMIT 25""", (since,)).fetchall()
 
-    def ch_label(h: int) -> str:
-        if h in exact:
-            return exact[h] + " ✓"
-        return _channel_label(h)
+    priv = st["private_names"]
+    named_hashes = {r["channel_hash"] for r in ch_rows
+                    if r["channel_mac_name"] and r["channel_mac_name"] not in priv}
+
+    def ch_label_g(h: int, nm: str | None, named: set) -> str:
+        if nm and nm not in priv:
+            return nm + " ✓"
+        base = channel_group_label(h, nm, named, priv)
+        cands = st["catalog"].get(h) or []
+        if cands:
+            top = ", ".join(n for n, _ in cands[:3])
+            return f"{base} ? ({top})"
+        return base
 
     # Top-Kombinationen Kanal × Paketart
     combos = con.execute(
-        """SELECT channel_hash, type_name, COUNT(*) n
+        """SELECT channel_hash, channel_mac_name, type_name, COUNT(*) n
            FROM packets WHERE ts > ? AND valid=1 AND channel_hash IS NOT NULL
-           GROUP BY channel_hash, type_name ORDER BY n DESC LIMIT 15""",
+           GROUP BY channel_hash, channel_mac_name, type_name
+           ORDER BY n DESC LIMIT 15""",
         (since,)).fetchall()
 
     # Regionen
@@ -331,16 +357,17 @@ def stats(request: Request, hours: int = 24):
            WHERE ts > ? AND region != '' AND region IS NOT NULL
            GROUP BY region ORDER BY n DESC""", (since,)).fetchall()
 
-    # Herkunfts-Repeater je Kanal (wichtigster Ursprung)
+    # Herkunfts-Repeater je Kanal (wichtigster Ursprung) — je Gruppe
     origin_rows = con.execute(
-        """SELECT p.channel_hash, p.upstream, COUNT(*) n
+        """SELECT p.channel_hash, p.channel_mac_name, p.upstream, COUNT(*) n
            FROM packets p WHERE p.ts > ? AND p.valid=1
              AND p.channel_hash IS NOT NULL AND p.upstream IS NOT NULL
-           GROUP BY p.channel_hash, p.upstream
-           ORDER BY p.channel_hash, n DESC""", (since,)).fetchall()
-    top_origin: dict[int, str] = {}
+           GROUP BY p.channel_hash, p.channel_mac_name, p.upstream
+           ORDER BY p.channel_hash, p.channel_mac_name, n DESC""",
+        (since,)).fetchall()
+    top_origin: dict[tuple, str] = {}
     for r in origin_rows:
-        top_origin.setdefault(r["channel_hash"],
+        top_origin.setdefault((r["channel_hash"], r["channel_mac_name"] or ""),
                               _resolve(r["upstream"], names))
 
     return templates.TemplateResponse(request, "stats.html", {
@@ -348,10 +375,20 @@ def stats(request: Request, hours: int = 24):
         "types": [dict(r, pct=round(100 * r["n"] / total, 1)) for r in types],
         "hops_labels": [str(r["h"]) for r in hops],
         "hops_data": [r["n"] for r in hops],
-        "channels": [dict(r, label=ch_label(r["channel_hash"]),
-                          origin=top_origin.get(r["channel_hash"], "–"))
+        "channels": [dict(r,
+                          gname=(r["channel_mac_name"]
+                                 if r["channel_mac_name"] and r["channel_mac_name"] not in priv
+                                 else None),
+                          label=ch_label_g(r["channel_hash"], r["channel_mac_name"],
+                                           named_hashes),
+                          origin=top_origin.get(
+                              (r["channel_hash"], r["channel_mac_name"] or ""), "–"))
                      for r in ch_rows],
-        "combos": [dict(r, label=ch_label(r["channel_hash"])) for r in combos],
+        "combos": [dict(r, label=ch_label_g(
+            r["channel_hash"], r["channel_mac_name"],
+            {r["channel_hash"]} if r["channel_mac_name"]
+            and r["channel_mac_name"] not in priv else set()))
+            for r in combos],
         "regions": regs,
         "fmt_ts": _fmt_ts,
     })
@@ -359,19 +396,36 @@ def stats(request: Request, hours: int = 24):
 
 @app.get("/matrix", response_class=HTMLResponse)
 def matrix(request: Request, hours: int = 24, ch: str | None = None,
-           region: str | None = None):
+           region: str | None = None, name: str | None = None):
     """Kanal×Region-Kreuzanalyse mit Drill-down:
-       ohne Filter  = Matrix (Kanal zeile, Region spalte)
+       ohne Filter  = Matrix (Kanal zeile, Region spalte) — Zeilen pro
+                     MAC-Name (Kollisionen getrennt), unbenannt = eigene
+                     'gemischt'-Zeile
        ch=xx        = Kanal-Detail: welche Regionen, Hops, Ursprünge
+       ch=xx&name=#x= wie ch=xx, aber nur für diesen MAC-Namen
        region=name  = Region-Detail: welche Kanäle, Hops, Ursprünge
     """
     con = _db().con
     since = time.time() - hours * 3600
     names_map = _node_names()
+    st = _init()
+    priv = st["private_names"]
     exact = _exact_channel_names(con)
 
     def ch_label(h: int) -> str:
         return exact[h] + " ✓" if h in exact else _channel_label(h)
+
+    def ch_label_g(h: int, nm: str | None, named: set) -> str:
+        """Label einer Kanal-Gruppe: Name (wenn benannt), sonst 0xNN
+        (gemischt/unbekannt) + Katalog-Kandidaten als Hinweis."""
+        if nm and nm not in priv:
+            return nm + " ✓"
+        base = channel_group_label(h, nm, named, priv)
+        cands = st["catalog"].get(h) or []
+        if cands:
+            top = ", ".join(n for n, _ in cands[:3])
+            return f"{base} ? ({top})"
+        return base
 
     # ---------- Detail-Modus ----------
     if ch is not None or region:
@@ -379,9 +433,24 @@ def matrix(request: Request, hours: int = 24, ch: str | None = None,
             ch_h = _parse_chash(ch)
             if ch_h is None:
                 return RedirectResponse("/matrix", status_code=303)
-            where = "channel_hash = ?"
-            args = [ch_h]
-            title = ch_label(ch_h)
+            if name and name in priv:
+                # Private Namen gehören nicht in URLs (History/Logs)
+                return RedirectResponse(f"/matrix?hours={hours}&ch={ch_h:02x}",
+                                        status_code=303)
+            if name:
+                where = "channel_hash = ? AND channel_mac_name = ?"
+                args = [ch_h, name]
+                title = name
+            else:
+                where = "channel_hash = ?"
+                args = [ch_h]
+                distinct = [r[0] for r in con.execute(
+                    "SELECT DISTINCT channel_mac_name FROM packets"
+                    " WHERE channel_hash = ? AND channel_mac_name IS NOT NULL",
+                    (ch_h,))]
+                named_on_h = {n for n in distinct if n not in priv}
+                title = (" / ".join(sorted(named_on_h)) + " ✓"
+                         if named_on_h else _channel_label(ch_h))
             group_field, mode = "region", "channel"     # Kanal → Regionen
         else:
             where = "region = ?"
@@ -389,18 +458,38 @@ def matrix(request: Request, hours: int = 24, ch: str | None = None,
             title = f"#{region}"
             group_field, mode = "channel_hash", "region"  # Region → Kanäle
 
-        groups = con.execute(
-            f"""SELECT {group_field} k, COUNT(*) n,
-                       COUNT(DISTINCT pkey_hash) msgs,
-                       ROUND(AVG(hash_count),1) avg_hops,
-                       MAX(hash_count) max_hops,
-                       ROUND(AVG(snr),1) avg_snr, MAX(ts) last_ts
-                FROM packets
-                WHERE valid=1 AND ts > ? AND {where}
-                  AND {group_field} IS NOT NULL
-                  AND ({group_field} != '' OR typeof({group_field})='integer')
-                GROUP BY {group_field} ORDER BY n DESC""",
-            [since] + args).fetchall()
+        # Region-Gruppierung aggregiert über Namen hinweg; die
+        # Kanal-Gruppierung (Region-Drill-down) trennt nach MAC-Name.
+        if mode == "channel":
+            groups = con.execute(
+                f"""SELECT {group_field} k, COUNT(*) n,
+                           COUNT(DISTINCT pkey_hash) msgs,
+                           ROUND(AVG(hash_count),1) avg_hops,
+                           MAX(hash_count) max_hops,
+                           ROUND(AVG(snr),1) avg_snr, MAX(ts) last_ts
+                    FROM packets
+                    WHERE valid=1 AND ts > ? AND {where}
+                      AND {group_field} IS NOT NULL
+                      AND ({group_field} != '' OR typeof({group_field})='integer')
+                    GROUP BY {group_field} ORDER BY n DESC""",
+                [since] + args).fetchall()
+        else:
+            groups = con.execute(
+                f"""SELECT {group_field} k, channel_mac_name nm, COUNT(*) n,
+                           COUNT(DISTINCT pkey_hash) msgs,
+                           ROUND(AVG(hash_count),1) avg_hops,
+                           MAX(hash_count) max_hops,
+                           ROUND(AVG(snr),1) avg_snr, MAX(ts) last_ts
+                    FROM packets
+                    WHERE valid=1 AND ts > ? AND {where}
+                      AND {group_field} IS NOT NULL
+                      AND ({group_field} != '' OR typeof({group_field})='integer')
+                    GROUP BY {group_field}, channel_mac_name
+                    ORDER BY n DESC""",
+                [since] + args).fetchall()
+        named_group_hashes = {r["k"] for r in groups
+                              if mode == "region" and r["nm"]
+                              and r["nm"] not in priv}
 
         group_rows = []
         tot = sum(r["n"] for r in groups) or 1
@@ -410,9 +499,14 @@ def matrix(request: Request, hours: int = 24, ch: str | None = None,
             if group_field == "region":
                 d["label"] = f"#{r['k']}"
                 d["href"] = f"/matrix?hours={hours}&region={r['k']}"
+                d["gname"] = None
             else:
-                d["label"] = ch_label(r["k"])
-                d["href"] = f"/matrix?hours={hours}&ch={r['k']:02x}"
+                nm = r["nm"]
+                gname = nm if (nm and nm not in priv) else None
+                d["gname"] = gname
+                d["label"] = ch_label_g(r["k"], nm, named_group_hashes)
+                d["href"] = (f"/matrix?hours={hours}&ch={r['k']:02x}"
+                             + (f"&name={quote(gname)}" if gname else ""))
             group_rows.append(d)
 
         hops = con.execute(
@@ -429,8 +523,8 @@ def matrix(request: Request, hours: int = 24, ch: str | None = None,
                 FROM packets WHERE valid=1 AND ts > ? AND {where}""",
             [since] + args).fetchone()
         samples = con.execute(
-            f"""SELECT ts, type_name, region, channel_hash, hash_count, snr,
-                       rssi, upstream, path FROM packets
+            f"""SELECT ts, type_name, region, channel_hash, channel_mac_name,
+                       hash_count, snr, rssi, upstream, path FROM packets
                 WHERE valid=1 AND ts > ? AND {where}
                 ORDER BY ts DESC LIMIT 15""", [since] + args).fetchall()
 
@@ -444,39 +538,60 @@ def matrix(request: Request, hours: int = 24, ch: str | None = None,
             "delivery": delivery,
             "samples": [dict(r, upstream_name=_resolve(r["upstream"], names_map),
                              path_lbl=path_label(r["path"], maps),
-                             chan=ch_label(r["channel_hash"])
-                             if r["channel_hash"] is not None else "–")
-                        for r in samples],
+                             chan=(r["channel_mac_name"]
+                                   if r["channel_mac_name"]
+                                   and r["channel_mac_name"] not in priv
+                                   else (ch_label(r["channel_hash"])
+                                         if r["channel_hash"] is not None
+                                         else "–")))
+                             for r in samples],
             "fmt_ts": _fmt_ts,
         })
 
     # ---------- Matrix-Modus ----------
+    # Zeilen = Kanal-GRUPPEN (Hash × MAC-Name): Kollisionen pro Name
+    # getrennt (Nutzer-Wunsch 12.12.), unbenannte Pakete als eigene
+    # „gemischt"-Zeile je Hash. Private Namen werden nie sichtbar.
     rows = con.execute(
-        """SELECT channel_hash, region, COUNT(*) n FROM packets
+        """SELECT channel_hash, channel_mac_name, region, COUNT(*) n FROM packets
            WHERE valid=1 AND ts > ? AND channel_hash IS NOT NULL
              AND region != '' AND region IS NOT NULL
-           GROUP BY channel_hash, region ORDER BY n DESC""",
+           GROUP BY channel_hash, channel_mac_name, region
+           ORDER BY n DESC""",
         (since,)).fetchall()
-    ch_tot: dict[int, int] = {}
+    g_tot: dict[tuple, int] = {}
     reg_tot: dict[str, int] = {}
-    cell: dict[tuple[int, str], int] = {}
+    cell: dict[tuple, dict] = {}
     for r in rows:
-        h, reg, n = r["channel_hash"], r["region"], r["n"]
-        ch_tot[h] = ch_tot.get(h, 0) + n
-        reg_tot[reg] = reg_tot.get(reg, 0) + n
-        cell[(h, reg)] = n
-    ch_order = sorted(ch_tot, key=lambda h: -ch_tot[h])[:15]
+        h = r["channel_hash"]
+        nm = r["channel_mac_name"]
+        if nm and nm in priv:
+            nm = None
+        key = (h, nm)
+        g_tot[key] = g_tot.get(key, 0) + r["n"]
+        reg_tot[r["region"]] = reg_tot.get(r["region"], 0) + r["n"]
+        cell.setdefault(key, {})[r["region"]] = r["n"]
+    named_hashes = {h for (h, nm) in g_tot if nm}
+    g_order = sorted(g_tot, key=lambda k: -g_tot[k])[:15]
     reg_order = sorted(reg_tot, key=lambda r: -reg_tot[r])
+    maxn = max((n for d in cell.values() for n in d.values()), default=0) or 1
+
+    ch_order = []
+    for k in g_order:
+        h, nm = k
+        ch_order.append({
+            "key": f"{h:02x}|{nm or ''}", "h": h, "name": nm,
+            "label": ch_label_g(h, nm, named_hashes), "tot": g_tot[k],
+            "href": f"/matrix?hours={hours}&ch={h:02x}"
+                    + (f"&name={quote(nm)}" if nm else "")})
 
     return templates.TemplateResponse(request, "matrix.html", {
-        "hours": hours, "mode": "matrix",
-        "ch_order": [{"h": h, "label": ch_label(h), "tot": ch_tot[h],
-                      "href": f"/matrix?hours={hours}&ch={h:02x}"}
-                     for h in ch_order],
+        "hours": hours, "mode": "matrix", "maxn": maxn,
+        "ch_order": ch_order,
         "reg_order": [{"reg": r, "tot": reg_tot[r],
                        "href": f"/matrix?hours={hours}&region={r}"}
                       for r in reg_order],
-        "cells": {f"{h}|{reg}": n for (h, reg), n in cell.items()},
+        "cells": {f"{h:02x}|{nm or ''}": d for (h, nm), d in cell.items()},
     })
 
 
@@ -552,3 +667,52 @@ def add_change(target: str = Form(""), note: str = Form(...),
                author: str = Form("")):
     _db().add_change(target.strip(), note.strip(), author=author.strip())
     return RedirectResponse("/changes", status_code=303)
+
+
+# ---------------- Kanalnamen im Betrieb ----------------
+
+@app.get("/channels", response_class=HTMLResponse)
+def channels_page(request: Request):
+    """Kanalnamen ergänzen/löschen ohne Service-Neustart."""
+    st = _init()
+    con = _db().con
+    runtime = con.execute(
+        """SELECT c.name, c.added_at, COUNT(p.id) n, MAX(p.ts) last_ts
+           FROM channel_names c
+           LEFT JOIN packets p ON p.channel_mac_name = c.name
+           GROUP BY c.name ORDER BY c.added_at""").fetchall()
+    return templates.TemplateResponse(request, "channels.html", {
+        "fmt_ts": _fmt_ts,
+        "runtime": [dict(r, hash=f"0x{ch_mod.channel_hash(r['name']):02x}")
+                    for r in runtime],
+        "config_names": list(st["config_known"]),
+        "private_n": len(st["static"]),
+    })
+
+
+@app.post("/channels")
+def channels_add(name: str = Form(...)):
+    """Ergänzt einen Kanalnamen; Altdaten werden sofort per MAC
+    nachträglich aufgelöst (Backfill), Live-Empfang innerhalb von ~20 s."""
+    st = _init()
+    db = _db()
+    name = name.strip()
+    if name:
+        db.add_runtime_channel(name)
+        try:
+            cands = ch_mod.build_key_candidates(
+                list(dict.fromkeys(list(st["config_known"])
+                                   + db.list_runtime_channels())),
+                st["pub_key"], st["static"])
+            enrich.backfill(db, cands)
+        except Exception:
+            pass    # Backfill ist best effort — Live-Empfang holt nach
+    return RedirectResponse("/channels", status_code=303)
+
+
+@app.post("/channels/delete")
+def channels_delete(name: str = Form(...)):
+    """Nimmt einen Runtime-Namen aus der Liste (historische MAC-Zuordnungen
+    in der DB bleiben erhalten — das ist aufgezeichnetes On-Air-Messergebnis)."""
+    _db().remove_runtime_channel(name.strip())
+    return RedirectResponse("/channels", status_code=303)

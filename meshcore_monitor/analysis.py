@@ -189,6 +189,25 @@ def _path_entry(h: str, maps) -> tuple[str, str, str, bool]:
     return h, h[:6], h[:6], False
 
 
+def channel_group_label(chash: int | None, name: str | None,
+                        named_hashes: set, private=frozenset()) -> str:
+    """Label einer Kanal-Gruppe (Hash-Byte, MAC-aufgelöster Name).
+
+    Kollidierende Hashes werden pro Name getrennt ausgewiesen (Nutzer-
+    Wunsch 12.12.): benannte Gruppen tragen ihren Namen; die Gruppe der
+    Pakete ohne MAC-Treffer heißt „0xNN (gemischt)", wenn es auf demselben
+    Hash benannte Geschwister gibt, sonst schlicht „0xNN". Private
+    (statische) Namen werden nie sichtbar — ihre Pakete fallen in die
+    anonyme Gruppe."""
+    if name and name not in private:
+        return name
+    if chash is None:
+        return "–"
+    if chash in named_hashes:
+        return f"0x{chash:02x} (gemischt)"
+    return f"0x{chash:02x}"
+
+
 def path_label(path, maps) -> str:
     """Pfad (JSON-String oder Liste) → 'Name A → Name B → …'.
 

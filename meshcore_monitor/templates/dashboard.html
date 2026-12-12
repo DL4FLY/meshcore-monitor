@@ -27,7 +27,7 @@
         <th class="num">Pakete</th><th class="num">Hops min–max</th><th>zuletzt</th></tr>
     {% for c in channels %}
     <tr>
-      <td><a href="/matrix?ch={{ '%02x'|format(c['channel_hash']) }}">{{ c.label }}</a></td>
+      <td><a href="/matrix?ch={{ '%02x'|format(c['channel_hash']) }}{{ '&name=' ~ c['gname']|urlencode if c['gname'] else '' }}">{{ c.label }}</a></td>
       <td class="num">{{ c.msgs }}</td>
       <td class="num">{{ c.copies }}</td>
       <td class="num">{{ c.packets }}</td>

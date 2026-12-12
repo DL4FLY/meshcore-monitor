@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="panel">
+  <h2>Kanalnamen ergänzen (ohne Neustart)</h2>
+  <p class="dim" style="margin:0 0 10px">Neue Namen werden vom Empfangs-Service
+    innerhalb von ~20&nbsp;s übernommen; gespeicherte Altdaten werden sofort per
+    MAC nachträglich aufgelöst. Hashtag-Namen („karlsruhe" → „#karlsruhe")
+    werden automatisch normalisiert.</p>
+  <form class="inline" method="post" action="/channels">
+    <div><label>Kanalname</label>
+      <input name="name" required placeholder="z. B. #mowas-ka" style="min-width:260px"></div>
+    <button type="submit">Hinzufügen</button>
+  </form>
+</div>
+
+<div class="panel" style="overflow-x:auto">
+  <h2>Im Betrieb ergänzte Namen</h2>
+  <table>
+    <tr><th>Name</th><th>Hash (abgeleitet)</th><th class="num">Pakete</th>
+        <th>zuletzt</th><th>ergänzt am</th><th></th></tr>
+    {% for c in runtime %}
+    <tr>
+      <td><a href="/matrix?ch={{ c.hash[2:] }}&amp;name={{ c.name | urlencode }}">{{ c.name }}</a></td>
+      <td>{{ c.hash }}</td>
+      <td class="num">{{ c.n }}</td>
+      <td class="dim">{{ fmt_ts(c.last_ts) if c.last_ts else '–' }}</td>
+      <td class="dim">{{ fmt_ts(c.added_at) }}</td>
+      <td>
+        <form method="post" action="/channels/delete" style="display:inline"
+              onsubmit="return confirm('Namen „{{ c.name }}" aus der Liste entfernen?');">
+          <input type="hidden" name="name" value="{{ c.name }}">
+          <button type="submit" title="Nur aus der Betriebs-Liste entfernen —
+            historische Zuordnungen bleiben erhalten">Entfernen</button>
+        </form>
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6" class="dim">noch keine — Namen aus config.yaml sind unten</td></tr>
+    {% endfor %}
+  </table>
+  <p class="dim" style="margin:8px 0 0">Entfernen nimmt den Namen nur aus der
+    aktiven Liste (neue Pakete werden nicht mehr danach aufgelöst); bereits
+    gemessene MAC-Zuordnungen in der Datenbank bleiben — sie sind On-Air-Ergebnisse.</p>
+</div>
+
+<div class="panel">
+  <h2>Aus der Konfiguration (schreibgeschützt)</h2>
+  <p>{% for n in config_names %}<span class="dim" style="margin-right:10px">{{ n }}</span>{% endfor %}</p>
+  <p class="dim">Zusätzlich: {{ private_n }} private Kanalkanäle (statische Keys) —
+    Namen werden bewusst nirgends angezeigt, ihre Pakete bleiben anonym.
+    Änderungen an <code>config.yaml</code> erfordern einen Service-Neustart;
+    der Weg oben dafür nicht.</p>
+</div>
+{% endblock %}

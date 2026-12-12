@@ -12,7 +12,8 @@ Alle 15 Minuten erzeugt `meshcore_monitor/export.py` einen statischen
 Snapshot im lokalen `export/`-Ordner (`index.html` + `data.json`):
 
 - Traffic-Zählungen (Pakete/24 h, Stundenverlauf), Paketarten,
-  Kanal-/Regionen-Anteile
+  Kanal-/Regionen-Anteile (Kanalnamen-Kollisionen pro MAC-Name
+  getrennt; anonyme Pakete auf geteilten Hashes als `0xNN (gemischt)`)
 - Hop- und Herkunftsverteilungen, SNR-Histogramm, Matrix Kanal × Region
 - öffentliche Advert-Informationen der Knoten (Name, Typ, Position)
 - Observer-Status (Uptime, Noise Floor)

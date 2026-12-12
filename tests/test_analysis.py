@@ -6,8 +6,9 @@ import time
 import unittest
 from pathlib import Path
 
-from meshcore_monitor.analysis import (node_variant_maps, origin_stats,
-                                       path_delivery_stats, path_label)
+from meshcore_monitor.analysis import (channel_group_label, node_variant_maps,
+                                       origin_stats, path_delivery_stats,
+                                       path_label)
 from meshcore_monitor.db import MonitorDB
 
 
@@ -170,6 +171,32 @@ class TestPathDeliveryStats(unittest.TestCase):
         self.assertEqual(path_label(None, maps), "")
         self.assertEqual(path_label([], maps), "")
         self.assertEqual(path_label("kein-json", maps), "")
+
+
+class TestChannelGroupLabel(unittest.TestCase):
+    """Label einer Kanal-Gruppe: benannte Gruppen tragen ihren Namen;
+    auf Kollisions-Hashes heißt die anonyme Gruppe „0xNN (gemischt)";
+    private Namen werden nie sichtbar."""
+
+    def test_named_wins(self):
+        self.assertEqual(channel_group_label(0x5A, "#test-bw", {0x5A}),
+                         "#test-bw")
+
+    def test_anonymous_on_colliding_hash(self):
+        self.assertEqual(channel_group_label(0x5A, None, {0x5A}),
+                         "0x5a (gemischt)")
+
+    def test_anonymous_alone_stays_plain(self):
+        self.assertEqual(channel_group_label(0x5A, None, set()), "0x5a")
+
+    def test_private_name_invisible(self):
+        self.assertEqual(
+            channel_group_label(0x5A, "Pinguinkolonie", {0x5A},
+                                private={"Pinguinkolonie"}),
+            "0x5a (gemischt)")
+
+    def test_no_hash(self):
+        self.assertEqual(channel_group_label(None, None, set()), "–")
 
 
 if __name__ == "__main__":

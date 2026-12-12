@@ -3,7 +3,8 @@
 <div class="panel">
   <form class="inline" method="get" action="/matrix">
     {% if mode != 'matrix' %}<input type="hidden" name="ch" value="{{ request.query_params.get('ch', '') }}">
-    <input type="hidden" name="region" value="{{ request.query_params.get('region', '') }}">{% endif %}
+    <input type="hidden" name="region" value="{{ request.query_params.get('region', '') }}">
+    <input type="hidden" name="name" value="{{ request.query_params.get('name', '') }}">{% endif %}
     <div><label>Zeitraum (h)</label>
       <select name="hours" onchange="this.form.submit()">
         {% for h in [1,6,12,24,72,168,720] %}
@@ -24,7 +25,8 @@
 {# ---------- Matrix: Kanal × Region ---------- #}
 <div class="panel" style="overflow-x:auto">
   <h2>Kanal × Region (Pakete, {{ hours }} h)</h2>
-  {% set maxn = (cells.values() | list | max) if cells else 1 %}
+  <p class="dim" style="margin:0 0 8px">Zeilen = Kanalnamen; kollidierende Hashes
+    sind getrennt. „(gemischt)" = Pakete ohne MAC-Treffer auf einem benannten Hash.</p>
   <table>
     <tr><th>Kanal ↓ \ Region →</th>
       {% for r in reg_order %}
@@ -35,7 +37,7 @@
     <tr>
       <td><a href="{{ c.href }}"><strong>{{ c.label }}</strong></a></td>
       {% for r in reg_order %}
-      {% set n = cells.get(c.h ~ '|' ~ r.reg, 0) %}
+      {% set n = cells.get(c.key, {}).get(r.reg, 0) %}
       <td class="num" style="{{ 'background:rgba(79,195,247,' ~ (0.55 * n / maxn) ~ ')' if n else '' }}">
         {% if n %}{{ n }}{% else %}<span class="dim">·</span>{% endif %}</td>
       {% endfor %}
@@ -134,7 +136,7 @@
 <div class="panel" style="overflow-x:auto">
   <h2>Letzte Pakete</h2>
   <table>
-    <tr><th>Zeit</th><th>Typ</th><th>Region</th><th class="num">Hops</th>
+    <tr><th>Zeit</th><th>Typ</th><th>Region</th><th>Kanal</th><th class="num">Hops</th>
         <th class="num">SNR</th><th class="num">RSSI</th><th>Ursprung</th>
         <th>Pfad</th></tr>
     {% for s in samples %}
@@ -142,6 +144,7 @@
       <td class="dim">{{ fmt_ts(s.ts) }}</td>
       <td>{{ s.type_name }}</td>
       <td>{{ ('#' ~ s.region) if s.region else '–' }}</td>
+      <td>{{ s.chan }}</td>
       <td class="num">{{ s.hash_count }}</td>
       <td class="num">{{ '%.1f'|format(s.snr) if s.snr is not none else '–' }}</td>
       <td class="num">{{ '%.0f'|format(s.rssi) if s.rssi is not none else '–' }}</td>

@@ -89,10 +89,36 @@ class Ingest:
             except ValueError:
                 log.warning("public_key16 ist ungültiges Hex")
         static = self._parse_static_keys(ch_cfg.get("static"))
+        self._pub_key = pub_key
+        self._static = static
+        self._base_names = list(self.known_names)
+        self._runtime_names: list[str] = []
         self.key_candidates = ch.build_key_candidates(
             self.known_names, pub_key, static)
         for h, cands in self.key_candidates.items():
             self.hash_names[h] = [n for n, _ in cands]
+        self.refresh_runtime_channels()
+
+    def refresh_runtime_channels(self) -> int:
+        """Nimmt im Betrieb (Web-UI /channels) ergänzte Kanalnamen auf —
+        ohne Service-Neustart. Der Housekeeping-Loop ruft die Methode
+       .periodisch auf; neu aufgelöst wird sofort (nächste Pakete), Altdaten
+        per Backfill (UI löst beim Ergänzen schonmal nach)."""
+        try:
+            rt = self.db.list_runtime_channels()
+        except Exception:                      # DB noch nicht bereit etc.
+            return 0
+        if rt == self._runtime_names:
+            return 0
+        self._runtime_names = rt
+        self.known_names = list(dict.fromkeys(self._base_names + rt))
+        self.key_candidates = ch.build_key_candidates(
+            self.known_names, self._pub_key, self._static)
+        self.hash_names = {h: [n for n, _ in c]
+                           for h, c in self.key_candidates.items()}
+        log.info("Kanalnamen (Betrieb) aktualisiert: %d Namen gesamt",
+                 len(self.known_names))
+        return 1
 
     @staticmethod
     def _parse_static_keys(raw) -> dict[str, bytes]:
@@ -241,6 +267,7 @@ class Ingest:
         while not self._stop.wait(20):
             try:
                 self.db.commit()
+                self.refresh_runtime_channels()
                 now = time.monotonic()
                 if now - last_cleanup >= 3600:
                     deleted = self.db.cleanup(self.retention_days)
