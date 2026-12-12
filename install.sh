@@ -401,7 +401,7 @@ install_packages() {
     run apt-get update -qq
     # shellcheck disable=SC2086
     run env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        ca-certificates curl git python3 python3-venv mosquitto mosquitto-clients rsync expect
+        ca-certificates curl git python3 python3-venv mosquitto mosquitto-clients rsync expect openssh-client
     ok "Pakete installiert"
 }
 
