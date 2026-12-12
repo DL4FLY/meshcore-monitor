@@ -1,0 +1,74 @@
+# Meshcore_Monitor — CI (WP6)
+#
+# Die Unit-Tests sind offline: kein MQTT, kein Netzwerk, keine echten
+# Services nötig. Siehe README-Abschnitt „Tests".
+#
+# Zwei Jobs:
+#   tests  — volle Abhängigkeiten (requirements.txt) über eine
+#            Python-Matrix (README: Python >= 3.11; Produktion läuft
+#            auf Debian 13 / Python 3.13)
+#   checks — Design-Invariant „stdlib-only": die Tests müssen auch
+#            OHNE Third-Party-Pakete laufen (paho/yaml/jinja2/Crypto
+#            sind lazy importiert bzw. guarded). Zusätzlich Shell-
+#            Syntax-Check der Installationsskripte.
+
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Abhängigkeiten installieren
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Unit-Tests
+        run: python -m unittest discover -s tests -v
+
+      # web.py wird von den Tests nicht importiert (FastAPI-App);
+      # ein reiner Import-Smoke fängt Syntax-/Importfehler früh.
+      - name: Web-Modul-Smoke-Import
+        run: python -c "import meshcore_monitor.web"
+
+  checks:
+    name: Stdlib-only + Shell-Syntax
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      # Ohne pip install: genau ein Test (Export-Rendering, benötigt
+      # jinja2) wird übersprungen — der Rest muss grün sein.
+      - name: Unit-Tests ohne Third-Party-Pakete
+        run: python -m unittest discover -s tests
+
+      - name: Shell-Syntax (install.sh, doctor.sh)
+        run: |
+          for f in install.sh doctor.sh; do
+            bash -n "$f" || exit 1
+          done

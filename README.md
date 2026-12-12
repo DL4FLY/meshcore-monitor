@@ -1,5 +1,7 @@
 # Meshcore_Monitor
 
+[![Tests](https://github.com/DL4FLY/meshcore-monitor/actions/workflows/tests.yml/badge.svg)](https://github.com/DL4FLY/meshcore-monitor/actions/workflows/tests.yml)
+
 **Passiver MeshCore-Observer mit lokalem Dashboard und öffentlicher
 Aggregat-Auswertung.**
 
@@ -129,8 +131,13 @@ Checkout) aktualisiert die Dateien und startet die Services neu —
 ## Tests
 
 ```bash
-python3 -m unittest discover     # 30 Tests; Export-Rendering benötigt jinja2
+python3 -m unittest discover     # offline lauffähig; Export-Rendering benötigt jinja2
 ```
+
+Die Tests laufen bewusst auch **ohne** Third-Party-Pakete (stdlib-only;
+paho/yaml/jinja2/Crypto sind lazy importiert). GitHub Actions fährt sie
+bei jedem Push gegen Python 3.11–3.14 — siehe Workflow
+`.github/workflows/tests.yml`.
 
 `tests/vectors.json` enthält echte, funk-abgegriffene Mitschnitte
 (verschlüsselte Payloads + offene Metadaten) aus dem Mesh Karlsruhe
