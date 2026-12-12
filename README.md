@@ -80,22 +80,40 @@ sendet selbst nie.
 
 ## Installation
 
-> ⚠️ **In Arbeit** — der assistierte Installer (`install.sh` +
-> `doctor.sh`) entsteht in WP2. Bis dahin gibt es die manuelle
-> Anleitung in `docs/installation.md` (ebenfalls in Arbeit).
-
-Geplanter Quickstart:
+**Voraussetzungen:** Debian-basiertes Linux mit `systemd` (Raspberry Pi
+OS, Debian, DietPi, Proxmox-LXC), root-Zugang, Internet, XIAO per
+USB-Datenkabel am Rechner (erscheint als `/dev/serial/by-id/…`).
 
 ```bash
 git clone https://github.com/DL4FLY/meshcore-monitor.git
 cd meshcore-monitor
-sudo ./install.sh     # fragt ab: Observer-Name, IATA-Code, Region,
-                      # Kanäle, Push-Ziel, Ports
-./doctor.sh           # Healthcheck: Services, MQTT-Fluss, DB, Web, Export
+sudo ./install.sh     # assistiert: Observer-Name, IATA-Code, Frequenz,
+                      # Modem-Erkennung, öffentliche Feeds, Ports
+sudo ./doctor.sh      # Healthcheck: Services, Modem, MQTT-Fluss, DB,
+                      # Web, Passive-Garantie, externe Feeds
 ```
 
-Voraussetzungen: Debian-basiertes Linux mit `systemd`, root-Zugang,
-XIAO per USB-Datenkabel am Rechner (erscheint als `/dev/serial/by-id/…`).
+Der Installer übernimmt den kompletten Stack: Systempakete, lokalen
+MQTT-Broker (nur localhost), **Open_Hop** (neuester Release-Tag via
+offizielles `manage.sh`; vorhandene Installationen werden **übernommen**
+statt neu gebaut) sowie Monitor-Ingest, Web-Dashboard und
+Export-Timer. Der Observer sendet dabei **nie Funk**: Open_Hop läuft
+im Monitor-Modus, Neighbor-Publishing wird hart deaktiviert.
+
+Ohne Rückfragen (z. B. für Test-Installationen):
+
+```bash
+sudo IATA_CODE=FKB OBSERVER_NAME=DEIN-OBS \
+  FEED_ANALYZER_EU=yes ./install.sh --non-interactive
+./install.sh --dry-run --non-interactive   # nur Plan anzeigen
+```
+
+Uneigentlich: `install.sh` erneut ausführen (nach `git pull` im
+Checkout) aktualisiert die Dateien und startet die Services neu —
+`config.yaml` und Daten bleiben unangetastet.
+
+`doctor.sh` meldet **PASS/WARN/FAIL** pro Prüfung und Exit-Code
+0/1/2 — geeignet auch als überwachungsskript (Cron).
 
 ## Konfiguration
 

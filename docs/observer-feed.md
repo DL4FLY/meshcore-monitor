@@ -116,8 +116,9 @@ RAW_CUSTOM`). Die Pfad-/Traffic-Gesundheit funktioniert dann weiterhin;
 entfallen auf der Plattform nur Kanal-Statistiken und -Inhalte.
 
 **Empfehlung:** Default = unverfiltert (Community-Norm, maximaler
-Mehrwert für das Netz); für privacy-bewusste Installationen bietet der
-Installer die Filteroption an.
+Mehrwert für das Netz). Der Installer richtet die Feeds unverfiltert
+ein; für privacy-bewusste Installationen lässt sich `disallowed_packet_types`
+manuell in der Open_Hop-Broker-Config nachrüsten (Beispiel oben).
 
 ## Alternative bzw. zusätzliche Ziele
 
