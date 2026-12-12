@@ -120,7 +120,9 @@ class TestIngestPipeline(unittest.TestCase):
         msg = self.db.con.execute(
             "SELECT * FROM messages WHERE pkey_hash='GRPTEST01'").fetchone()
         self.assertIsNotNone(msg)
-        self.assertEqual(msg["channel_name"], "#karlsruhe")  # erster Kandidat
+        # MAC-Gate: MAC „b4ae" passt zu KEINEM Kandidaten → bewiesener
+        # Fremdkanal → Meldung bleibt ohne Namen (kein names[0]-Fallback!)
+        self.assertIsNone(msg["channel_name"])
         self.assertEqual(msg["copies"], 1)
         # Zweite Kopie (anderer Pfad/SNR) -> copies=2, snr min/max
         data2 = dict(data, raw=raw, SNR="-7.25", RSSI="-106")
@@ -130,6 +132,46 @@ class TestIngestPipeline(unittest.TestCase):
         self.assertEqual(msg["copies"], 2)
         self.assertAlmostEqual(msg["snr_best"], 10.5)
         self.assertAlmostEqual(msg["snr_worst"], -7.25)
+
+    def test_single_candidate_mac_mismatch_stays_unnamed(self):
+        """MAC-Gate mit einem einzelnen Kandidaten auf dem Hash (hier #ping,
+        On-Air 0x28): MAC passt NICHT zu dessen Key → bewiesener Fremdkanal
+        (Hash-Kollision) → Meldung darf NICHT benannt werden. Regression für
+        den 0xF4-Fall (Pinguinkolonie-Static-Key kollidiert mit fremdem
+        Traffic; ein names[0]-Fallback hätte falsch zugeordnet)."""
+        import hashlib
+        import hmac as hmac_mod
+
+        key = channels.hashtag_key16("#ping")
+        ct = bytes([0xAA] * 16)
+        on_air_hash = hashlib.sha256(key).digest()[0]
+        self.assertEqual(on_air_hash, 0x28)  # Annahme des Tests
+
+        # Negativ: MAC manipuliert (erstes Bit invertiert) → kein Treffer
+        mac = bytearray(hmac_mod.new(key, ct, hashlib.sha256).digest()[:2])
+        mac[0] ^= 0xFF
+        raw = "14" "abc60000" "00" + f"{on_air_hash:02x}" + mac.hex() + ct.hex()
+        rec = self.ing.process_packet(
+            {"timestamp": "2026-12-11T19:00:00+00:00", "raw": raw,
+             "SNR": "9.0", "RSSI": "-95", "hash": "SINGLENEG1"})
+        self.assertTrue(rec["valid"], rec.get("decode_error"))
+        self.assertIsNone(rec.get("channel_mac_name"))
+        msg = self.db.con.execute(
+            "SELECT channel_name FROM messages WHERE pkey_hash='SINGLENEG1'"
+        ).fetchone()
+        self.assertIsNone(msg["channel_name"])
+
+        # Positive Kontrolle: korrekte MAC → wird benannt
+        mac_ok = hmac_mod.new(key, ct, hashlib.sha256).digest()[:2]
+        raw2 = "14" "abc60000" "00" + f"{on_air_hash:02x}" + mac_ok.hex() + ct.hex()
+        rec2 = self.ing.process_packet(
+            {"timestamp": "2026-12-11T19:01:00+00:00", "raw": raw2,
+             "SNR": "9.0", "RSSI": "-95", "hash": "SINGLEPOS1"})
+        self.assertEqual(rec2["channel_mac_name"], "#ping")
+        msg2 = self.db.con.execute(
+            "SELECT channel_name FROM messages WHERE pkey_hash='SINGLEPOS1'"
+        ).fetchone()
+        self.assertEqual(msg2["channel_name"], "#ping")
 
     def test_advert_upserts_node(self):
         data = {"timestamp": "2026-12-11T16:00:00+00:00",

@@ -158,11 +158,16 @@ class Ingest:
                 names = [n for n, _ in cands]
                 rec["channel_names"] = json.dumps(names, ensure_ascii=False)
                 exact = None
+                mac_failed = False
                 if dp.channel_mac and dp.ciphertext:
                     exact = ch.resolve_channel_by_mac(
                         cands, dp.channel_mac, dp.ciphertext)
                     if exact:
                         rec["channel_mac_name"] = exact
+                    else:
+                        # MAC vorhanden, aber kein bekannter Key passt →
+                        # bewiesener Fremd-Kanal (Hash-Kollision!)
+                        mac_failed = True
 
                 # Regionen-Auflösung über Transport-Code
                 if dp.transport_code1 is not None:
@@ -170,11 +175,21 @@ class Ingest:
                         dp.payload_type, dp.payload, dp.transport_code1,
                         self.region_names) or ""
 
-                # Meldung aggregieren (Dedup über Open_Hops packet_hash)
+                # Meldung aggregieren (Dedup über Open_Hops packet_hash).
+                # Benennungs-Prinzip (MAC-Gate): MAC da + kein Treffer =
+                # fremder Kanal → kein Name (kein names[0]-Fallback!).
+                # Erst ohne MAC greift Best-Effort über den Hash — dann
+                # aber nur bei genau einem Kandidaten (keine 50/50-Wette).
                 if rec.get("pkey_hash"):
+                    if exact:
+                        msg_name = exact
+                    elif mac_failed:
+                        msg_name = None
+                    else:
+                        msg_name = names[0] if len(names) == 1 else None
                     self.db.upsert_message(
                         rec["pkey_hash"], dp.channel_hash,
-                        exact or (names[0] if names else None), ts,
+                        msg_name, ts,
                         snr=rec["snr"], hops=dp.hops,
                         region=rec.get("region") or None,
                         path_root=rec.get("upstream") or None,
