@@ -161,9 +161,11 @@ preflight() {
     fi
 
     if [ -r /etc/os-release ]; then
-        # shellcheck disable=SC1091
-        . /etc/os-release
-        log "OS: ${PRETTY_NAME:-unbekannt}"
+        # NICHT sourcen: os-release definiert u. a. VERSION, was mit
+        # globalen Variablen kollidieren kann (readonly-Falle).
+        local osname
+        osname="$(sed -n 's/^PRETTY_NAME=//p' /etc/os-release | head -1 | tr -d '"')"
+        log "OS: ${osname:-unbekannt}"
     fi
     if [ -f /etc/dietpi-release ]; then
         log "DietPi erkannt — wird unterstützt (apt-Basis)."
