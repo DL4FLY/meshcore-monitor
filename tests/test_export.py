@@ -45,6 +45,26 @@ class TestExportWhitelist(unittest.TestCase):
         self.db.close()
         self.tmp.cleanup()
 
+    def test_exact_names_filters_private_channels(self):
+        """Private (statische) Kanäle dürfen NIE in den öffentlichen Export:
+        _exact_names überspringt sie, ihr Hash bleibt anonym (0xNN)."""
+        import time as _t
+        from meshcore_monitor.export import _exact_names
+        # privater Kanal (Pinguinkolonie, 0xF4) + öffentlicher Kontrast (#kontrolle, 0x7E)
+        for ch, name in ((0xF4, "Pinguinkolonie"), (0x7E, "#kontrolle")):
+            self.db.insert_packet({
+                "ts": _t.time(), "raw": "14" + f"{ch:02x}" + "aabb" + "cc" * 16,
+                "valid": 1, "ptype": 5, "type_name": "GRP_TXT",
+                "channel_hash": ch, "channel_mac_name": name,
+                "pkey_hash": f"PV{ch:02x}", "snr": 5.0})
+        self.db.commit()
+        con = self.db.con
+        self.assertEqual(_exact_names(con).get(0xF4), "Pinguinkolonie")
+        self.assertEqual(_exact_names(con).get(0x7E), "#kontrolle")
+        filt = _exact_names(con, frozenset({"Pinguinkolonie"}))
+        self.assertNotIn(0xF4, filt)                       # privat raus
+        self.assertEqual(filt.get(0x7E), "#kontrolle")     # öffentlich bleibt
+
     def test_collect_has_aggregates_only(self):
         data = collect(self.db_path, hours=168)
         self.assertIn("packets_24h", data["totals"])

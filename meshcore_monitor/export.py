@@ -42,7 +42,13 @@ TEMPLATE = Path(__file__).parent / "templates" / "export.html"
 
 # ---------------------------------------------------------------- queries
 
-def _exact_names(con) -> dict[int, str]:
+def _exact_names(con, private_names=frozenset()) -> dict[int, str]:
+    """Dominanter MAC-aufgelöster Kanalname je Hash-Byte.
+
+    Private (statische) Kanäle werden übersprungen — ihr Name darf nie in
+    den öffentlichen Export. Ein Hash mit nur privatem Traffic bleibt daher
+    anonym (0xNN); ein Mix aus privat + öffentlich zeigt den öffentlichen
+    Namen (den dominanten Nicht-privaten)."""
     out: dict[int, str] = {}
     rows = con.execute(
         """SELECT channel_hash, channel_mac_name, COUNT(*) n FROM packets
@@ -50,6 +56,8 @@ def _exact_names(con) -> dict[int, str]:
            GROUP BY channel_hash, channel_mac_name
            ORDER BY channel_hash, n DESC""").fetchall()
     for r in rows:
+        if r["channel_mac_name"] in private_names:
+            continue
         out.setdefault(r["channel_hash"], r["channel_mac_name"])
     return out
 
@@ -69,13 +77,13 @@ def _node_name_map(con) -> tuple[dict, dict, dict]:
     return m3, m2, m1
 
 
-def collect(db_path: str | Path, hours: int = 168) -> dict:
+def collect(db_path: str | Path, hours: int = 168, private_names=None) -> dict:
     """Baut den Export-Datensatz (rein агреgiert — siehe Modul-Docstring)."""
     con = sqlite_connect(db_path)
     now = time.time()
     since = now - hours * 3600
     day = now - 86400
-    exact = _exact_names(con)
+    exact = _exact_names(con, frozenset(private_names or ()))
     m3, m2, m1 = _node_name_map(con)
 
     def resolve(h):
@@ -370,7 +378,8 @@ def main(argv=None):
     exp = cfg.get("export") or {}
     db_path = (cfg.get("database") or {}).get("path", "data/monitor.db")
     out_dir = exp.get("dir", "export")
-    data = collect(db_path, hours=args.hours)
+    private_names = set(((cfg.get("channels") or {}).get("static") or {}).keys())
+    data = collect(db_path, hours=args.hours, private_names=private_names)
     render(data, out_dir, cfg.get("site") or {})
     log.info("Export geschrieben: %s (index.html + data.json, %d Knoten, "
              "%d Kanäle)", out_dir, len(data["nodes"]), len(data["channels"]))
