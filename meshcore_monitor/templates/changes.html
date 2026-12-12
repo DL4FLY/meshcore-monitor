@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="panel">
+  <h2>Änderung eintragen</h2>
+  <p class="dim">Dokumentiere hier Repeater-Änderungen (Antenne, Standort, Kanal,
+     TX-Leistung, aus/anschalten …) — das Dashboard markiert Änderungen als
+     Bezug für den Vorher/Nachher-Vergleich.</p>
+  <form class="inline" method="post" action="/changes">
+    <div><label>Ziel (Repeater/Knoten)</label>
+      <input name="target" placeholder="z. B. HeinrHertz"></div>
+    <div><label>Änderung</label>
+      <input name="note" required placeholder="z. B. Antenne auf Dachsektor umgestellt" style="min-width:320px"></div>
+    <div><label>Wer</label><input name="author" placeholder="optional"></div>
+    <button type="submit">Eintragen</button>
+  </form>
+</div>
+
+<div class="panel" style="overflow-x:auto">
+  <h2>Änderungs-Log ({{ rows|length }})</h2>
+  <table>
+    <tr><th>Zeit</th><th>Ziel</th><th>Änderung</th><th>Von</th></tr>
+    {% for r in rows %}
+    <tr>
+      <td class="dim" style="white-space:nowrap">{{ fmt_ts(r['ts']) }}</td>
+      <td>{{ r['target'] or '–' }}</td>
+      <td>{{ r['note'] }}</td>
+      <td class="dim">{{ r['author'] or '–' }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="4" class="dim">noch keine Einträge</td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endblock %}

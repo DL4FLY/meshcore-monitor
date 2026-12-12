@@ -1,0 +1,196 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="panel">
+  <form class="inline" method="get" action="/matrix">
+    {% if mode != 'matrix' %}<input type="hidden" name="ch" value="{{ request.query_params.get('ch', '') }}">
+    <input type="hidden" name="region" value="{{ request.query_params.get('region', '') }}">{% endif %}
+    <div><label>Zeitraum (h)</label>
+      <select name="hours" onchange="this.form.submit()">
+        {% for h in [1,6,12,24,72,168,720] %}
+        <option value="{{ h }}" {{ 'selected' if hours == h else '' }}>{{ h }}</option>
+        {% endfor %}
+      </select></div>
+    {% if mode != 'matrix' %}
+    <a href="/matrix" style="align-self:end;padding-bottom:8px">← zurück zur Matrix</a>
+    {% else %}
+    <span class="dim" style="align-self:end;padding-bottom:8px">
+      Klick auf einen Kanal → seine Regionen · Klick auf eine Region → ihre Kanäle.
+      Nur Transport-Flood-Pakete (Route 0/3) tragen einen Regionalcode.</span>
+    {% endif %}
+  </form>
+</div>
+
+{% if mode == 'matrix' %}
+{# ---------- Matrix: Kanal × Region ---------- #}
+<div class="panel" style="overflow-x:auto">
+  <h2>Kanal × Region (Pakete, {{ hours }} h)</h2>
+  {% set maxn = (cells.values() | list | max) if cells else 1 %}
+  <table>
+    <tr><th>Kanal ↓ \ Region →</th>
+      {% for r in reg_order %}
+      <th><a href="{{ r.href }}">#{{ r.reg }}</a></th>
+      {% endfor %}
+      <th class="num">Σ</th></tr>
+    {% for c in ch_order %}
+    <tr>
+      <td><a href="{{ c.href }}"><strong>{{ c.label }}</strong></a></td>
+      {% for r in reg_order %}
+      {% set n = cells.get(c.h ~ '|' ~ r.reg, 0) %}
+      <td class="num" style="{{ 'background:rgba(79,195,247,' ~ (0.55 * n / maxn) ~ ')' if n else '' }}">
+        {% if n %}{{ n }}{% else %}<span class="dim">·</span>{% endif %}</td>
+      {% endfor %}
+      <td class="num"><strong>{{ c.tot }}</strong></td>
+    </tr>
+    {% endfor %}
+    <tr><th>Σ</th>
+      {% for r in reg_order %}<th class="num">{{ r.tot }}</th>{% endfor %}
+      <th></th></tr>
+  </table>
+</div>
+
+{% elif mode == 'channel' %}
+{# ---------- Kanal-Detail ---------- #}
+<div class="cards">
+  <div class="card"><div class="v">{{ stats['n'] }}</div><div class="l">Pakete auf {{ title }}</div></div>
+  <div class="card"><div class="v">{{ stats['msgs'] }}</div><div class="l">dedupl. Meldungen</div></div>
+  <div class="card"><div class="v">{{ stats['snr'] if stats['snr'] is not none else '–' }}</div><div class="l">SNR Ø (dB)</div></div>
+  <div class="card"><div class="v">{{ stats['hops'] if stats['hops'] is not none else '–' }}</div><div class="l">Hops Ø</div></div>
+</div>
+
+<div class="grid2">
+  <div class="panel" style="overflow-x:auto">
+    <h2>{{ group_header }} (klickbar)</h2>
+    <table>
+      <tr><th>Region</th><th class="num">Anteil</th><th class="num">Pakete</th>
+          <th class="num">Meldungen</th><th class="num">Hops Ø</th>
+          <th class="num">SNR Ø</th><th>zuletzt</th></tr>
+      {% for g in group_rows %}
+      <tr>
+        <td><a href="{{ g.href }}">{{ g.label }}</a></td>
+        <td class="num">{{ g.pct }} %</td>
+        <td class="num">{{ g.n }}</td>
+        <td class="num">{{ g.msgs }}</td>
+        <td class="num">{{ g.avg_hops if g.avg_hops is not none else '–' }}</td>
+        <td class="num">{{ g.avg_snr if g.avg_snr is not none else '–' }}</td>
+        <td class="dim">{{ fmt_ts(g.last_ts) }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+  <div class="panel">
+    <h2>Hop-Verteilung auf diesem Kanal</h2>
+    <canvas id="hops" height="170"></canvas>
+  </div>
+</div>
+
+<div class="panel">
+  <h2>Herkunft (Pfad-Ursprünge)</h2>
+  <table>
+    <tr><th>Repeater</th><th class="num">Pakete</th></tr>
+    {% for o in origins %}
+    <tr><td>{{ o.name }} <span class="dim">{{ o.hash[:6] }}</span></td>
+        <td class="num">{{ o.n }}</td></tr>
+    {% endfor %}
+  </table>
+</div>
+
+<div class="panel" style="overflow-x:auto">
+  <h2>Letzte Pakete</h2>
+  <table>
+    <tr><th>Zeit</th><th>Typ</th><th>Region</th><th class="num">Hops</th>
+        <th class="num">SNR</th><th class="num">RSSI</th><th>Ursprung</th></tr>
+    {% for s in samples %}
+    <tr>
+      <td class="dim">{{ fmt_ts(s.ts) }}</td>
+      <td>{{ s.type_name }}</td>
+      <td>{{ ('#' ~ s.region) if s.region else '–' }}</td>
+      <td class="num">{{ s.hash_count }}</td>
+      <td class="num">{{ '%.1f'|format(s.snr) if s.snr is not none else '–' }}</td>
+      <td class="num">{{ '%.0f'|format(s.rssi) if s.rssi is not none else '–' }}</td>
+      <td>{{ s.upstream_name }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+
+{% elif mode == 'region' %}
+{# ---------- Region-Detail ---------- #}
+<div class="cards">
+  <div class="card"><div class="v">{{ stats['n'] }}</div><div class="l">Pakete mit Scope {{ title }}</div></div>
+  <div class="card"><div class="v">{{ stats['msgs'] }}</div><div class="l">dedupl. Meldungen</div></div>
+  <div class="card"><div class="v">{{ stats['snr'] if stats['snr'] is not none else '–' }}</div><div class="l">SNR Ø (dB)</div></div>
+  <div class="card"><div class="v">{{ stats['hops'] if stats['hops'] is not none else '–' }}</div><div class="l">Hops Ø</div></div>
+</div>
+
+<div class="grid2">
+  <div class="panel" style="overflow-x:auto">
+    <h2>{{ group_header }} (klickbar)</h2>
+    <table>
+      <tr><th>Kanal</th><th class="num">Anteil</th><th class="num">Pakete</th>
+          <th class="num">Meldungen</th><th class="num">Hops Ø</th>
+          <th class="num">SNR Ø</th><th>zuletzt</th></tr>
+      {% for g in group_rows %}
+      <tr>
+        <td><a href="{{ g.href }}">{{ g.label }}</a></td>
+        <td class="num">{{ g.pct }} %</td>
+        <td class="num">{{ g.n }}</td>
+        <td class="num">{{ g.msgs }}</td>
+        <td class="num">{{ g.avg_hops if g.avg_hops is not none else '–' }}</td>
+        <td class="num">{{ g.avg_snr if g.avg_snr is not none else '–' }}</td>
+        <td class="dim">{{ fmt_ts(g.last_ts) }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+  <div class="panel">
+    <h2>Hop-Verteilung in dieser Region</h2>
+    <canvas id="hops" height="170"></canvas>
+  </div>
+</div>
+
+<div class="panel">
+  <h2>Herkunft (Pfad-Ursprünge)</h2>
+  <table>
+    <tr><th>Repeater</th><th class="num">Pakete</th></tr>
+    {% for o in origins %}
+    <tr><td>{{ o.name }} <span class="dim">{{ o.hash[:6] }}</span></td>
+        <td class="num">{{ o.n }}</td></tr>
+    {% endfor %}
+  </table>
+</div>
+
+<div class="panel" style="overflow-x:auto">
+  <h2>Letzte Pakete</h2>
+  <table>
+    <tr><th>Zeit</th><th>Typ</th><th>Kanal</th><th class="num">Hops</th>
+        <th class="num">SNR</th><th class="num">RSSI</th><th>Ursprung</th></tr>
+    {% for s in samples %}
+    <tr>
+      <td class="dim">{{ fmt_ts(s.ts) }}</td>
+      <td>{{ s.type_name }}</td>
+      <td>{{ s.chan }}</td>
+      <td class="num">{{ s.hash_count }}</td>
+      <td class="num">{{ '%.1f'|format(s.snr) if s.snr is not none else '–' }}</td>
+      <td class="num">{{ '%.0f'|format(s.rssi) if s.rssi is not none else '–' }}</td>
+      <td>{{ s.upstream_name }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+{% endif %}
+
+{% if mode != 'matrix' %}
+<script>
+new Chart(document.getElementById('hops'), {
+  type: 'bar',
+  data: { labels: {{ hops_labels | tojson }},
+          datasets: [{ label: 'Pakete', data: {{ hops_data | tojson }},
+                      backgroundColor: '#4fc3f7' }] },
+  options: { plugins: { legend: { display: false } },
+             scales: { x: { title: { display: true, text: 'Hops', color: '#8494a7' },
+                            ticks: { color: '#8494a7' } },
+                       y: { ticks: { color: '#8494a7' }, grid: { color: '#222b35' } } } }
+});
+</script>
+{% endif %}
+{% endblock %}

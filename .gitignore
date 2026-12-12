@@ -1,0 +1,30 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# --- Laufzeit-Daten & Artefakte (nie committen) ---
+data/
+export/
+*.db
+*.db-wal
+*.db-shm
+
+# --- Private Konfiguration & Zugangsdaten (nie committen) ---
+config.yaml
+*.pass
+Password.txt
+filezilla_*.xml
+
+# --- Private Projektdoku (Schul-Kontext, Betriebs-Details) ---
+KONTEXT.md
+
+# --- Lokal-spezifische Diagnose (feste Pfade der Schul-Installation) ---
+tests/db_check.py
+
+# --- OS/Editoren ---
+.DS_Store
+.idea/
+.vscode/

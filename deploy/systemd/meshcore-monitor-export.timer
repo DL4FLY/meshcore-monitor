@@ -1,0 +1,11 @@
+# systemd-Timer für den Public-Export (alle 15 Minuten)
+[Unit]
+Description=Meshcore_Monitor Export alle 15 Minuten
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

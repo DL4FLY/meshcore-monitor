@@ -1,0 +1,75 @@
+# =====================================================================
+# Meshcore_Monitor — Beispiel-Konfiguration
+# =====================================================================
+# Kopieren und anpassen:   cp config.example.yaml config.yaml
+#
+# WICHTIG: config.yaml darf NIE eingecheckt werden (.gitignore)!
+# Private Kanal-Keys gehören ausschließlich in die lokale config.yaml.
+# =====================================================================
+
+mqtt:
+  host: 127.0.0.1          # lokaler Mosquitto auf dem Observer-Host
+  port: 1883
+  # Observer-Feed von Open_Hop (Format "meshcoretomqtt").
+  # XXX durch euren IATA-Code ersetzen (z. B. FKB);
+  # + = Platzhalter für den Observer-Public-Key.
+  topics:
+    - meshcore/XXX/+/packets
+    - meshcore/XXX/+/status
+
+database:
+  path: data/monitor.db
+  retention_days: 90       # Rohpakete; messages/nodes/status/changes bleiben erhalten
+
+channels:
+  # Bekannte Kanalnamen — der On-Air-Hash wird je Name automatisch
+  # berechnet (Hashtag-Kanal: key16 = SHA256(name)[:16],
+  # channel_hash = SHA256(key16)[0]).
+  # Kollidierende Kanäle teilen sich denselben Hash — die exakte
+  # Zuordnung eines Pakets erfolgt per MAC-Verifikation.
+  known:
+    - "#dein-region"
+    - "#test"
+  # Optional: statischer Key des "Public"-Kanals (Firmware-Konstante,
+  # öffentlich bekannt) — nur setzen, wenn Public-Traffic ausgewertet
+  # werden soll:
+  # public_key16: 8b3387e9c5cdea6ac9e5edbaa115cd72
+  #
+  # Private Kanäle (statischer Key statt Namen-Ableitung).
+  # GEHEIMNIS: nur in der lokalen config.yaml, niemals committen!
+  static: {}
+    # DEIN-KANAL: "<hex-string, 16 oder 32 Byte>"
+
+regions:
+  # Bekannte Regions-Namen für die Transport-Code-Auflösung
+  # (code = HMAC-SHA256(SHA256("#"+region)[:16], payload_type||payload)[:2];
+  #  Auflösung = Neuberechnung + Vergleich, keine Rücktabelle möglich).
+  names:
+    - de
+    - de-bw
+    - de-bw-ka
+    # ... eigene Regions ergänzen (case-sensitive, kleingeschrieben)
+
+features:
+  # Community-Katalog für Kandidaten-Namen unbekannter Kanal-Hashes
+  catalog_path: seed/channels-unique.json
+
+web:
+  host: 0.0.0.0            # Dashboard-Bind-Adresse — Zugriff per
+  port: 8081               # Firewall/VPN/LAN einschränken!
+
+export:
+  # Öffentlicher Snapshot — WHITELIST: nur Aggregate + Knoteninfos aus
+  # Adverts. Rohpakete, Inhalte und Absendernamen verlassen den Host nie.
+  dir: export
+  hours: 168               # Auswertungsfenster des Snapshots
+  target:
+    method: none           # none | sftp | rsync
+    # --- SFTP-Beispiel (z. B. Webspace mit chrootedem Zugang) ---
+    # host: ssh.example.net
+    # port: 22
+    # user: dein-user
+    # path: /              # Zielordner (Chroot-Root bzw. Pfad im Webroot)
+    # password_file: ~/.config/meshcore-monitor/sftp.pass   # chmod 600!
+    # --- oder rsync (z. B. auf einen eigenen Server) ---
+    # method: rsync

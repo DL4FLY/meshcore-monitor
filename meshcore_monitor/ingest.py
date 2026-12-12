@@ -1,0 +1,281 @@
+"""MQTT-Ingest: Open_Hop-Observer-Feed abonnieren -> dekodieren -> anreichern
+-> SQLite.
+
+Nur Stdlib-Abhängigkeiten bis auf PyYAML (Config); paho-mqtt wird lazy in
+``run()`` importiert, damit Module/Tests ohne MQTT-Bibliothek lauffähig bleiben.
+
+Verwendung auf dem Pi::
+
+    python3 -m meshcore_monitor.ingest --config config.yaml
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+
+from . import advert as advert_mod
+from . import channels as ch
+from . import decoder, regions
+from .db import MonitorDB
+
+log = logging.getLogger("meshcore_monitor.ingest")
+
+
+def load_config(path: str | Path = "config.yaml") -> dict:
+    """Lädt die YAML-Konfiguration (PyYAML nur hier benötigt)."""
+    try:
+        import yaml
+    except ImportError as exc:  # pragma: no cover
+        raise SystemExit("PyYAML fehlt — bitte 'pip install -r requirements.txt' ausführen") from exc
+    with open(path, "r", encoding="utf-8") as fh:
+        cfg = yaml.safe_load(fh) or {}
+    if not isinstance(cfg, dict):
+        raise SystemExit(f"config.yaml invalid: {path}")
+    return cfg
+
+
+def parse_mqtt_ts(value) -> float:
+    """ISO-Zeitstempel aus dem MQTT-Feed -> Epoch; Fallback: jetzt."""
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value).timestamp()
+        except ValueError:
+            pass
+    if isinstance(value, (int, float)):
+        return float(value)
+    return time.time()
+
+
+def _to_float(value):
+    try:
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _to_int(value):
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+class Ingest:
+    def __init__(self, cfg: dict, db: MonitorDB):
+        self.cfg = cfg
+        self.db = db
+        ch_cfg = cfg.get("channels") or {}
+        self.known_names = list(ch_cfg.get("known") or [])
+        self.region_names = list((cfg.get("regions") or {}).get("names")
+                                 or regions.DEFAULT_REGIONS)
+        self.retention_days = int((cfg.get("database") or {}).get("retention_days", 90))
+        self._stop = threading.Event()
+
+        # Hash -> bekannte Kanalnamen UND Key-Kandidaten (für MAC-Auflösung).
+        # MAC = kryptografischer Beweis, welcher Kanal ein Paket gemeint hat —
+        # löst Hash-Kollisionen exakt (gleiches Verfahren wie der Companion).
+        self.hash_names: dict[int, list[str]] = {}
+        self.key_candidates: dict[int, list[tuple[str, bytes]]] = {}
+        pub_hex = ch_cfg.get("public_key16")
+        pub_key = None
+        if pub_hex:
+            try:
+                pub_key = bytes.fromhex(str(pub_hex))
+            except ValueError:
+                log.warning("public_key16 ist ungültiges Hex")
+        static = self._parse_static_keys(ch_cfg.get("static"))
+        self.key_candidates = ch.build_key_candidates(
+            self.known_names, pub_key, static)
+        for h, cands in self.key_candidates.items():
+            self.hash_names[h] = [n for n, _ in cands]
+
+    @staticmethod
+    def _parse_static_keys(raw) -> dict[str, bytes]:
+        """channels.static: {Name: key-hex} -> {Name: key16}; Warnt bei Müll."""
+        out: dict[str, bytes] = {}
+        for name, k in (raw or {}).items():
+            try:
+                kb = bytes.fromhex(str(k))
+            except (ValueError, AttributeError):
+                log.warning("statischer Kanal-Key '%s' ist ungültiges Hex", name)
+                continue
+            if len(kb) not in (16, 32):
+                log.warning("Kanal-Key '%s' hat %d Bytes (erwartet 16/32)",
+                            name, len(kb))
+                continue
+            out[str(name)] = kb
+        return out
+
+        # Katalog (nur für Kandidaten-Anzeige unbekannter Hashes; nicht in der DB)
+        self.catalog: dict[int, list[tuple[str, str]]] = {}
+        cat_path = (cfg.get("features") or {}).get("catalog_path")
+        if cat_path and Path(cat_path).exists():
+            try:
+                self.catalog = ch.load_catalog(cat_path)
+                log.info("Katalog geladen: %s Hash-Bytes", len(self.catalog))
+            except (OSError, ValueError) as exc:
+                log.warning("Katalog nicht lesbar (%s): %s", cat_path, exc)
+
+    # ---------------- Verarbeitung ----------------
+
+    def process_packet(self, data: dict) -> dict:
+        """Verarbeitet eine MQTT-Packet-Meldung; legt Zeile in `packets` an
+        und aggregiert Kanal-Meldungen. Gibt den gespeicherten Record zurück
+        (für Tests/Diagnose)."""
+        ts = parse_mqtt_ts(data.get("timestamp"))
+        raw = data.get("raw") or ""
+        rec: dict = {
+            "ts": ts, "raw": raw,
+            "snr": _to_float(data.get("SNR")), "rssi": _to_float(data.get("RSSI")),
+            "score": _to_float(data.get("score")), "duration": _to_int(data.get("duration")),
+            "pkey_hash": data.get("hash"),
+        }
+
+        dp = decoder.decode(raw) if raw else None
+        if dp is None:
+            rec.update(valid=False, decode_error="kein raw-Feld")
+        elif not dp.valid:
+            rec.update(valid=False, decode_error=dp.error,
+                       header=dp.header, ptype=dp.payload_type)
+        else:
+            rec.update(
+                valid=True, ptype=dp.payload_type, type_name=dp.payload_type_name,
+                route=dp.route_type, header=dp.header, tc1=dp.transport_code1,
+                tc2=dp.transport_code2, hash_size=dp.hash_size,
+                hash_count=dp.hash_count, path=dp.path_hex,
+                upstream=dp.path_hex[-1] if dp.path_hex else None,
+                dest_hash=dp.dest_hash, src_hash=dp.src_hash,
+                decoded_json=json.dumps({
+                    "payload_type": dp.payload_type_name,
+                    "route": dp.route_name, "hops": dp.hops,
+                    "hash_size": dp.hash_size, "path": dp.path_hex,
+                    "channel_hash": dp.channel_hash,
+                    "channel_mac": dp.channel_mac.hex() if dp.channel_mac else None,
+                    "ct_len": len(dp.ciphertext) if dp.ciphertext is not None else None,
+                    "ct_aligned": dp.ct_aligned,
+                }, ensure_ascii=False),
+            )
+
+            # Kanal-Zuordnung (GRP_TXT/GRP_DATA): Kandidaten + MAC-Auflösung
+            if dp.payload_type in decoder.PAYLOAD_TYPES_GROUP and dp.channel_hash is not None:
+                rec["channel_hash"] = dp.channel_hash
+                cands = self.key_candidates.get(dp.channel_hash, [])
+                names = [n for n, _ in cands]
+                rec["channel_names"] = json.dumps(names, ensure_ascii=False)
+                exact = None
+                if dp.channel_mac and dp.ciphertext:
+                    exact = ch.resolve_channel_by_mac(
+                        cands, dp.channel_mac, dp.ciphertext)
+                    if exact:
+                        rec["channel_mac_name"] = exact
+
+                # Regionen-Auflösung über Transport-Code
+                if dp.transport_code1 is not None:
+                    rec["region"] = regions.resolve_region(
+                        dp.payload_type, dp.payload, dp.transport_code1,
+                        self.region_names) or ""
+
+                # Meldung aggregieren (Dedup über Open_Hops packet_hash)
+                if rec.get("pkey_hash"):
+                    self.db.upsert_message(
+                        rec["pkey_hash"], dp.channel_hash,
+                        exact or (names[0] if names else None), ts,
+                        snr=rec["snr"], hops=dp.hops,
+                        region=rec.get("region") or None,
+                        path_root=rec.get("upstream") or None,
+                    )
+
+            # ADVERT -> Knotentabelle
+            if dp.payload_type == 4:
+                adv = advert_mod.parse_advert(dp.payload)
+                if adv.valid:
+                    rec["advert_name"] = adv.name
+                    rec["advert_pubkey"] = adv.pubkey_hex
+                    self.db.upsert_advert_node(adv, ts, snr=rec["snr"], rssi=rec["rssi"])
+                else:
+                    rec["decode_error"] = f"advert: {adv.error}"
+
+        self.db.insert_packet(rec)
+        return rec
+
+    def process_status(self, data: dict) -> None:
+        self.db.insert_status(parse_mqtt_ts(data.get("timestamp")), data)
+        self.db.commit()
+
+    # ---------------- MQTT ----------------
+
+    def _on_connect(self, client, userdata, flags, reason_code, properties=None):
+        if reason_code not in (0, mqtt_ok := 0) and int(reason_code) != 0:
+            log.error("MQTT-Verbindung abgelehnt: %s", reason_code)
+            return
+        for topic in (self.cfg.get("mqtt") or {}).get("topics", []):
+            client.subscribe(topic)
+            log.info("Abonniert: %s", topic)
+
+    def _on_message(self, client, userdata, msg):
+        try:
+            data = json.loads(msg.payload)
+            if msg.topic.endswith("/packets"):
+                self.process_packet(data)
+            elif msg.topic.endswith("/status"):
+                self.process_status(data)
+        except Exception:
+            log.exception("Fehler beim Verarbeiten von %s", msg.topic)
+
+    def _cleanup_loop(self):
+        while not self._stop.wait(3600):
+            try:
+                deleted = self.db.cleanup(self.retention_days)
+                if deleted:
+                    log.info("Retention: %b alte Pakete gelöscht", deleted)
+            except Exception:
+                log.exception("Cleanup-Fehler")
+
+    def run(self):
+        import paho.mqtt.client as mqtt  # lazy: Tests laufen ohne paho
+
+        mqtt_cfg = self.cfg.get("mqtt") or {}
+        host = mqtt_cfg.get("host", "127.0.0.1")
+        port = int(mqtt_cfg.get("port", 1883))
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,
+                             client_id="meshcore-monitor")
+        client.on_connect = self._on_connect
+        client.on_message = self._on_message
+        client.reconnect_delay_set(min_delay=2, max_delay=60)
+        threading.Thread(target=self._cleanup_loop, daemon=True).start()
+        log.info("Verbinde mit MQTT %s:%s ...", host, port)
+        client.connect(host, port, keepalive=60)
+        try:
+            client.loop_forever()
+        except KeyboardInterrupt:
+            log.info("Beende auf Signal")
+        finally:
+            self._stop.set()
+            self.db.close()
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Meshcore_Monitor MQTT-Ingest")
+    ap.add_argument("--config", default="config.yaml")
+    ap.add_argument("-v", "--verbose", action="store_true")
+    args = ap.parse_args(argv)
+
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s %(name)s %(levelname)s %(message)s",
+    )
+    cfg = load_config(args.config)
+    db = MonitorDB((cfg.get("database") or {}).get("path", "data/monitor.db"))
+    ingest = Ingest(cfg, db)
+    log.info("Ingest bereit (Kanal-Namen: %d, Regionen: %d)",
+             len(ingest.hash_names), len(ingest.region_names))
+    ingest.run()
+
+
+if __name__ == "__main__":
+    main()

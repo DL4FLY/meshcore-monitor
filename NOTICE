@@ -1,0 +1,23 @@
+Meshcore_Monitor
+Copyright (c) 2026 DL4FLY
+Lizenz: MIT (siehe LICENSE)
+
+Dieses Projekt ist unabhängig und arbeitet mit folgenden externen
+Projekten zusammen, die NICHT Bestandteil dieses Repos sind:
+
+- MeshCore (https://meshcore.io, MIT) — Mesh-Funkprotokoll und
+  Firmware. Das KISS-Modem wird mit der offiziellen MeshCore-Firmware
+  in der Rolle "KISS Radio Modem" geflasht
+  (https://flasher.meshcore.io).
+
+- Open_Hop (https://github.com/openhop-dev/openhop_repeater) —
+  Observer-/Gateway-Software, die den MQTT-Feed liefert. Der Installer
+  bezieht sie aus den offiziellen Quellen (GitHub-Releases).
+
+- Community-Kanalkatalog in seed/ (channels-unique.json,
+  channels-by-country.json):
+  https://github.com/marcelverdult/meshcore-channels
+  — lizenziert mit CC0 1.0 (Public Domain).
+
+MeshCore, Open_Hop und der Kanalkatalog sind Eigentum ihrer jeweiligen
+Autorinnen und Autoren.

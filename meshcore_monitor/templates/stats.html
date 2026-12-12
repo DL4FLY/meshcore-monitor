@@ -1,0 +1,155 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="panel">
+  <form class="inline" method="get" action="/stats">
+    <div><label>Zeitraum (h)</label>
+      <select name="hours" onchange="this.form.submit()">
+        {% for h in [1,6,12,24,72,168,720] %}
+        <option value="{{ h }}" {{ 'selected' if hours == h else '' }}>{{ h }}</option>
+        {% endfor %}
+      </select></div>
+  </form>
+</div>
+
+<div class="grid2">
+  <div class="panel">
+    <h2>Paketarten</h2>
+    <canvas id="types" height="140"></canvas>
+    <table style="margin-top:12px">
+      <tr><th>Typ</th><th class="num">Anteil</th><th class="num">Pakete</th>
+          <th class="num">Hops Ø</th><th class="num">Hops min–max</th></tr>
+      {% for t in types %}
+      <tr><td>{{ t['type_name'] }}</td>
+          <td class="num">{{ t['pct'] }} %</td>
+          <td class="num">{{ t['n'] }}</td>
+          <td class="num">{{ t['avg_hops'] if t['avg_hops'] is not none else '–' }}</td>
+          <td class="num">{{ t['min_hops'] }}–{{ t['max_hops'] }}</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+  <div class="panel">
+    <h2>Hop-Verteilung (alle Pakete)</h2>
+    <canvas id="hops" height="160"></canvas>
+  </div>
+</div>
+
+<div class="grid2">
+  <div class="panel">
+    <h2>Kanal-Anteil (%)</h2>
+    <canvas id="chshare" height="180"></canvas>
+  </div>
+  <div class="panel">
+    <h2>Regionen-Anteil (%)</h2>
+    <canvas id="regshare" height="180"></canvas>
+  </div>
+</div>
+
+<div class="panel" style="overflow-x:auto">
+  <h2>Kanäle (✓ = per MAC eindeutig aufgelöst)</h2>
+  {% set ctot = channels | sum(attribute='n') %}
+  <table>
+    <tr><th>Kanal</th><th class="num">Anteil</th><th class="num">Pakete</th>
+        <th class="num">Meldungen</th>
+        <th class="num">Hops Ø</th><th class="num">Hops max</th>
+        <th class="num">SNR Ø</th><th>häufigster Ursprung</th><th>zuletzt</th></tr>
+    {% for c in channels %}
+    <tr>
+      <td><a href="/matrix?hours={{ hours }}&ch={{ '%02x'|format(c['channel_hash']) }}">{{ c['label'] }}</a></td>
+      <td class="num">{{ '%.1f' | format(100 * c['n'] / ctot) if ctot else '–' }} %</td>
+      <td class="num">{{ c['n'] }}</td>
+      <td class="num">{{ c['msgs'] }}</td>
+      <td class="num">{{ c['avg_hops'] if c['avg_hops'] is not none else '–' }}</td>
+      <td class="num">{{ c['max_hops'] if c['max_hops'] is not none else '–' }}</td>
+      <td class="num">{{ '%.1f'|format(c['avg_snr']) if c['avg_snr'] is not none else '–' }}</td>
+      <td>{{ c['origin'] }}</td>
+      <td class="dim">{{ fmt_ts(c['last_ts']) }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="9" class="dim">noch keine Kanaldaten</td></tr>
+    {% endfor %}
+  </table>
+</div>
+
+<div class="grid2">
+  <div class="panel" style="overflow-x:auto">
+    <h2>Top-Kombinationen (Kanal × Art)</h2>
+    <table>
+      <tr><th>Kanal</th><th>Art</th><th class="num">Pakete</th></tr>
+      {% for c in combos %}
+      <tr><td>{{ c['label'] }}</td><td>{{ c['type_name'] }}</td>
+          <td class="num">{{ c['n'] }}</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+  <div class="panel">
+    <h2>Regionen (Transport-Codes)</h2>
+    <table>
+      <tr><th>Region</th><th class="num">Pakete</th></tr>
+      {% for r in regions %}
+      <tr><td><a href="/matrix?hours={{ hours }}&region={{ r['region'] }}"><code>#{{ r['region'] }}</code></a></td>
+          <td class="num">{{ r['n'] }}</td></tr>
+      {% else %}
+      <tr><td colspan="2" class="dim">noch keine aufgelösten Regionen</td></tr>
+      {% endfor %}
+    </table>
+    <p class="dim">Nur Pakete mit Transport-Route (0/3) tragen einen
+      Regionalcode — Direktpakete und einfache Floods nicht.</p>
+  </div>
+</div>
+
+<script>
+const dim = '#8494a7', grid = '#222b35';
+const PAL = ['#4fc3f7','#66bb6a','#ffb74d','#ba68c8','#e57373','#4db6ac',
+             '#fff176','#90a4ae','#f48fb1','#a1887f','#7986cb','#80cbc4'];
+
+/** Donut mit Prozent im Legenden-Text + Tooltip. */
+function pctDonut(id, labels, data) {
+  const total = data.reduce((a, b) => a + b, 0) || 1;
+  new Chart(document.getElementById(id), {
+    type: 'doughnut',
+    data: { labels: labels.map((l, i) =>
+              `${l}  ${(100 * data[i] / total).toFixed(1)} %`),
+            datasets: [{ data, backgroundColor: PAL }] },
+    options: {
+      plugins: {
+        legend: { position: 'right',
+                  labels: { color: dim, boxWidth: 12, font: { size: 11 } } },
+        tooltip: { callbacks: { label: ctx =>
+          ` ${ctx.label} — ${ctx.parsed} Pakete` } }
+      }
+    }
+  });
+}
+
+// Paketarten
+pctDonut('types', {{ types | map(attribute='type_name') | list | tojson }},
+                 {{ types | map(attribute='n') | list | tojson }});
+
+// Kanal-Anteil (Top 8 + „andere")
+let chLabels = {{ channels | map(attribute='label') | list | tojson }};
+let chData   = {{ channels | map(attribute='n') | list | tojson }};
+if (chLabels.length > 8) {
+  const rest = chData.slice(8).reduce((a, b) => a + b, 0);
+  chLabels = chLabels.slice(0, 8).concat('andere');
+  chData = chData.slice(0, 8).concat(rest);
+}
+pctDonut('chshare', chLabels, chData);
+
+// Regionen-Anteil
+pctDonut('regshare',
+  {{ regions | map(attribute='region') | map('string') | list | tojson }},
+  {{ regions | map(attribute='n') | list | tojson }});
+
+// Hop-Verteilung
+new Chart(document.getElementById('hops'), {
+  type: 'bar',
+  data: { labels: {{ hops_labels | tojson }},
+          datasets: [{ label: 'Pakete', data: {{ hops_data | tojson }},
+                      backgroundColor: '#66bb6a' }] },
+  options: { plugins: { legend: { display: false } },
+             scales: { x: { title: { display: true, text: 'Hops (Repeater im Pfad)',
+                        color: dim }, ticks: { color: dim } },
+                       y: { ticks: { color: dim }, grid: { color: grid } } } }
+});
+</script>
+{% endblock %}

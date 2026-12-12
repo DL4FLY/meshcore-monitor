@@ -1,0 +1,20 @@
+# systemd-Vorlage — wird von install.sh befüllt:
+#   @INSTALL_DIR@   Installationspfad (z. B. /opt/meshcore-monitor)
+#   @SERVICE_USER@  Service-Benutzer (unprivilegiert, nur Lesezugriff aufs venv)
+# Manuelle Installation: Platzhalter ersetzen, nach /etc/systemd/system/
+# kopieren, dann: sudo systemctl daemon-reload
+[Unit]
+Description=Meshcore_Monitor MQTT-Ingest (MeshCore-Observer-Feed → SQLite)
+After=network-online.target mosquitto.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@SERVICE_USER@
+WorkingDirectory=@INSTALL_DIR@
+ExecStart=@INSTALL_DIR@/venv/bin/python -m meshcore_monitor.ingest --config config.yaml
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

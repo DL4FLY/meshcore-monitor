@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="cards">
+  <div class="card"><div class="v">{{ packets_24h }}</div><div class="l">Pakete (24 h)</div></div>
+  <div class="card"><div class="v">{{ msgs_24h }}</div><div class="l">dedupl. Meldungen (24 h)</div></div>
+  <div class="card"><div class="v">{{ nodes_n }}</div><div class="l">bekannte Knoten (Adverts)</div></div>
+  <div class="card"><div class="v">{{ unknown_count }}</div><div class="l">unbekannte Kanal-Hashes</div></div>
+  {% if last_status %}
+  <div class="card">
+    <div class="v {{ 'ok' if last_status['online'] == 'online' else 'warn' }}">
+      {{ last_status['online'] or '–' }}</div>
+    <div class="l">Observer · NF {{ '%.1f'|format(last_status['noise_floor']) if last_status['noise_floor'] is not none else '–' }} dBm
+      · Rx {{ last_status['packets_received'] or 0 }}</div>
+  </div>
+  {% endif %}
+</div>
+
+<div class="panel">
+  <h2>Traffic pro Stunde (48 h)</h2>
+  <canvas id="traffic" height="70"></canvas>
+</div>
+
+<div class="panel">
+  <h2>Kanäle (deduplizierte Meldungen)</h2>
+  <table>
+    <tr><th>Kanal</th><th class="num">Meldungen</th><th class="num">Kopien</th>
+        <th class="num">Pakete</th><th class="num">Hops min–max</th><th>zuletzt</th></tr>
+    {% for c in channels %}
+    <tr>
+      <td><a href="/matrix?ch={{ '%02x'|format(c['channel_hash']) }}">{{ c.label }}</a></td>
+      <td class="num">{{ c.msgs }}</td>
+      <td class="num">{{ c.copies }}</td>
+      <td class="num">{{ c.packets }}</td>
+      <td class="num">{{ c.hops_min if c.hops_min is not none else '–' }}–{{ c.hops_max if c.hops_max is not none else '–' }}</td>
+      <td class="dim">{{ fmt_ts(c.last_ts) }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6" class="dim">noch keine Kanalmeldungen</td></tr>
+    {% endfor %}
+  </table>
+  <p class="dim">⚠ = Kanal-Hash-Kollision (mehrere bekannte Kanäle teilen den Hash —
+     per MAC unterscheidbar). „?“ = unbekannt; Liste = Katalog-Kandidaten.</p>
+</div>
+
+<div class="grid2">
+  <div class="panel">
+    <h2>Regionen (Transport-Codes, 24 h)</h2>
+    <table>
+      <tr><th>Region</th><th class="num">Pakete</th><th>zuletzt</th></tr>
+      {% for r in regions %}
+      <tr><td><a href="/matrix?region={{ r['region'] }}"><code>#{{ r['region'] }}</code></a></td>
+          <td class="num">{{ r['n'] }}</td>
+          <td class="dim">{{ fmt_ts(r['last_ts']) }}</td></tr>
+      {% else %}
+      <tr><td colspan="3" class="dim">noch keine aufgelösten Regionen</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+  <div class="panel">
+    <h2>Herkunft: Pfad-Ursprünge (24 h)</h2>
+    <table>
+      <tr><th>Repeater (path root)</th><th class="num">Pakete</th></tr>
+      {% for o in origins %}
+      <tr><td>{{ o.name }} <span class="dim">{{ o.hash[:6] }}</span></td>
+          <td class="num">{{ o.n }}</td></tr>
+      {% else %}
+      <tr><td colspan="2" class="dim">noch keine Daten</td></tr>
+      {% endfor %}
+    </table>
+    <p class="dim">Namen aus eigenen Advert-Mitschnitten aufgelöst.</p>
+  </div>
+</div>
+
+<script>
+new Chart(document.getElementById('traffic'), {
+  type: 'bar',
+  data: { labels: {{ hourly_labels | tojson }},
+          datasets: [{ label: 'Pakete/h', data: {{ hourly_data | tojson }},
+                      backgroundColor: '#4fc3f7' }] },
+  options: { plugins: { legend: { display: false } },
+             scales: { x: { ticks: { color: '#8494a7', maxRotation: 60 } },
+                       y: { ticks: { color: '#8494a7' }, grid: { color: '#222b35' } } } }
+});
+</script>
+{% endblock %}

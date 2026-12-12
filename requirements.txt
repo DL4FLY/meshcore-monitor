@@ -1,0 +1,9 @@
+# Meshcore_Monitor — Abhängigkeiten (leichtgewichtig gehalten)
+paho-mqtt>=2.0,<3        # MQTT-Client für den Observer-Feed
+PyYAML>=6.0              # Konfiguration
+# Für spätere Web-UI und optionale Entschlüsselung:
+fastapi>=0.110
+uvicorn>=0.29
+jinja2>=3.1
+python-multipart>=0.0.9   # FastAPI-Formular-Parsing (Change-Log)
+pycryptodome>=3.20       # AES-128-ECB (nur optionales Entschlüsselungs-Feature)

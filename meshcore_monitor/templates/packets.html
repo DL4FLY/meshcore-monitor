@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="panel">
+  <h2>Paket-Explorer ({{ rows|length }} Zeilen)</h2>
+  <form class="inline" method="get" action="/packets">
+    <div><label>Zeitraum (h)</label>
+      <select name="hours">
+        {% for h in [1,6,12,24,72,168] %}
+        <option value="{{ h }}" {{ 'selected' if hours == h else '' }}>{{ h }}</option>
+        {% endfor %}
+      </select></div>
+    <div><label>Typ (payload_type)</label>
+      <input name="ptype" type="number" min="0" max="15" placeholder="alle"
+             value="{{ ptype if ptype is not none else '' }}" style="width:90px"></div>
+    <div><label>Kanal-Hash (hex)</label>
+      <input name="chash" placeholder="z. B. 5a" style="width:90px"></div>
+    <button type="submit">Filtern</button>
+  </form>
+</div>
+
+<div class="panel" style="overflow-x:auto">
+  <table>
+    <tr><th>Zeit</th><th>Typ</th><th>Kanal</th><th>Route</th>
+        <th class="num">Hops</th><th class="num">Hash-Größe</th><th>tc1</th>
+        <th>Region</th>
+        <th class="num">SNR</th><th class="num">RSSI</th>
+        <th>Ursprung</th><th>Pfad (im Paket kodierte Hashes)</th></tr>
+    {% for r in rows %}
+    <tr>
+      <td class="dim">{{ fmt_ts(r.ts) }}</td>
+      <td>{{ r.type_name or ('INVALID: ' ~ r.decode_error if not r.valid else '–') }}</td>
+      <td>{{ r.chan }}</td>
+      <td class="dim">{{ r.route }}</td>
+      <td class="num">{{ r.hash_count }}</td>
+      <td class="num dim">{{ r.hash_size }} B</td>
+      <td class="dim">{{ '0x%04x'|format(r.tc1) if r.tc1 is not none else '–' }}</td>
+      <td>{{ ('#' ~ r.region) if r.region else '–' }}</td>
+      <td class="num">{{ '%.1f'|format(r.snr) if r.snr is not none else '–' }}</td>
+      <td class="num">{{ '%.0f'|format(r.rssi) if r.rssi is not none else '–' }}</td>
+      <td>{{ r.upstream_name }}</td>
+      <td class="dim" style="max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
+          title="{{ r.path_names|join(' → ') }}">
+        {% if r.path_names %}
+          {% if r.path_names|length > 8 %}
+            {{ r.path_names[:8]|join(' → ') }} … ({{ r.path_names|length }})
+          {% else %}
+            {{ r.path_names|join(' → ') }}
+          {% endif %}
+        {% else %}–{% endif %}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="11" class="dim">keine Pakete im Filter</td></tr>
+    {% endfor %}
+  </table>
+  <p class="dim">Hinweis: Kanal-Hash-Filter versteht Dezimal (90) und Hex (5a / 0x5a).
+     Hash-Größe = Im Paket kodierte Encode-Breite der Pfad-Hashes (aus dem
+     path_len-Byte: 1 B Standard, 2 B, 3 B — im KA-Mesh meist 3 B). Pfad-Namen
+     werden über Adverts aufgelöst, unbekannte Hashes als Hex gezeigt.</p>
+</div>
+{% endblock %}

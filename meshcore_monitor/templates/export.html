@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MeshCore Monitor — Netz Karlsruhe (Live-Monitor)</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<style>
+  :root { --bg:#f6f8fa; --card:#ffffff; --border:#d8dee4; --text:#1f2328;
+          --dim:#59636e; --accent:#0969da; --ok:#1a7f37; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  header { background:var(--card); border-bottom:1px solid var(--border);
+           padding:12px 22px; display:flex; gap:20px; align-items:baseline;
+           flex-wrap:wrap; }
+  header h1 { margin:0; font-size:17px; white-space:nowrap; }
+  header .sub { color:var(--dim); font-size:12px; }
+  nav { background:var(--card); border-bottom:2px solid var(--border);
+        padding:0 22px; display:flex; gap:4px; flex-wrap:wrap; }
+  nav a { color:var(--dim); text-decoration:none; padding:9px 14px;
+          font-weight:600; border-bottom:2px solid transparent;
+          margin-bottom:-2px; }
+  nav a:hover { color:var(--text); }
+  nav a.active { color:var(--accent); border-bottom-color:var(--accent); }
+  main { padding:18px 22px; max-width:1250px; margin:0 auto; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(155px,1fr));
+           gap:10px; margin-bottom:16px; }
+  .card { background:var(--card); border:1px solid var(--border);
+          border-radius:8px; padding:12px 14px; }
+  .card .v { font-size:22px; font-weight:700; }
+  .card .l { color:var(--dim); font-size:11px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  @media (max-width:880px) { .grid2 { grid-template-columns:1fr; } }
+  .panel { background:var(--card); border:1px solid var(--border);
+           border-radius:8px; padding:14px; margin-bottom:14px; }
+  .panel h2 { margin:0 0 10px; font-size:14px; color:var(--accent); }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th { text-align:left; color:var(--dim); padding:5px 7px;
+       border-bottom:1px solid var(--border); white-space:nowrap; }
+  td { padding:4px 7px; border-bottom:1px solid #eaeef2; }
+  tr:hover td { background:#f0f4f8; }
+  .num { text-align:right; font-variant-numeric:tabular-nums; }
+  .dim { color:var(--dim); }
+  .ok { color:var(--ok); font-weight:600; }
+  a { color:var(--accent); text-decoration:none; cursor:pointer; }
+  a:hover { text-decoration:underline; }
+  td a { font-weight:600; }
+  .heat { background:rgba(9,105,218,.13); }
+  .heat2 { background:rgba(9,105,218,.26); }
+  .back { display:inline-block; margin-bottom:10px; font-size:13px; }
+  select { font:inherit; padding:4px 8px; border:1px solid var(--border);
+           border-radius:6px; background:#fff; color:var(--text); }
+  .note { color:var(--dim); font-size:12px; margin-top:8px; }
+  footer { color:var(--dim); font-size:11px; padding:8px 22px 26px;
+           max-width:1250px; margin:0 auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>⌁ MeshCore Monitor — Netz Karlsruhe</h1>
+  <div class="sub" id="subhead"></div>
+</header>
+<nav id="nav">
+  <a href="#/" data-view="overview">Übersicht</a>
+  <a href="#stats" data-view="stats">Auswertung</a>
+  <a href="#matrix" data-view="matrix">Matrix</a>
+  <a href="#nodes" data-view="nodes">Knoten</a>
+</nav>
+<main id="app"></main>
+<footer>
+  Generiert von Meshcore_Monitor (Observer Raspberry Pi + XIAO nRF52840, passiv).
+  Veröffentlichung: ausschließlich aggregierte Metadaten (Zählwerte, Kanäle,
+  Regionen, Hops, Signalstatistik, öffentliche Advert-Infos der Knoten) —
+  keine Nachrichteninhalte, keine Absendernamen. Rohdaten bleiben lokal an der Schule.
+</footer>
+
+<script>
+const DATA = {{ data | tojson }};
+const app = document.getElementById('app');
+const charts = {};
+
+/* ---------------- Helpers ---------------- */
+const esc = s => String(s ?? '').replace(/[&<>"']/g,
+  c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = (v, d = 1) => (v === null || v === undefined) ? '–' : Number(v).toFixed(d);
+
+function channelInfo(h) {
+  h = String(h);
+  return DATA.channels.find(c => String(c.channel_hash) === h)
+      || DATA.matrix.channels.find(c => String(c.hash) === h)
+      || { label: '0x' + Number(h).toString(16).padStart(2, '0'), resolved: false };
+}
+function matrixRow(h) {
+  return DATA.matrix.channels.find(c => String(c.hash) === String(h));
+}
+function channelRegions(h) {
+  const row = matrixRow(h);
+  if (!row) return [];
+  return Object.entries(row.cells)
+    .map(([region, n]) => ({ region, n }))
+    .sort((a, b) => b.n - a.n);
+}
+function regionChannels(r) {
+  return DATA.matrix.channels
+    .map(c => ({ hash: c.hash, label: c.label, n: c.cells[r] || 0 }))
+    .filter(c => c.n > 0)
+    .sort((a, b) => b.n - a.n);
+}
+function regionTotal(r) {
+  return DATA.matrix.channels.reduce((s, c) => s + (c.cells[r] || 0), 0);
+}
+function regionSum() {
+  return DATA.matrix.channels.reduce((s, c) => s + c.tot, 0) || 1;
+}
+function channelStat(h) {
+  return DATA.channels.find(c => String(c.channel_hash) === String(h)) || null;
+}
+
+function destroyCharts() {
+  Object.values(charts).forEach(c => c.destroy());
+  for (const k in charts) delete charts[k];
+}
+function barChart(id, labels, data, color, xTitle) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  charts[id] = new Chart(el, {
+    type: 'bar',
+    data: { labels, datasets: [{ data, backgroundColor: color }] },
+    options: { plugins: { legend: { display: false } },
+      scales: { x: { title: { display: !!xTitle, text: xTitle, color: '#59636e' },
+                     ticks: { color: '#59636e', maxRotation: 60 }, grid: { display: false } },
+                y: { ticks: { color: '#59636e' }, grid: { color: '#eaeef2' } } } }
+  });
+}
+
+/* ---------------- Views ---------------- */
+function viewOverview() {
+  const t = DATA.totals, o = DATA.observer;
+  const chTot = DATA.channels.reduce((s, c) => s + c.n, 0) || 1;
+  const regTot = DATA.regions.reduce((s, r) => s + r.n, 0) || 1;
+  app.innerHTML = `
+  <div class="cards">
+    <div class="card"><div class="v">${t.packets_24h}</div><div class="l">Pakete (24 h)</div></div>
+    <div class="card"><div class="v">${t.packets_window}</div><div class="l">Pakete (${DATA.window_hours} h)</div></div>
+    <div class="card"><div class="v">${t.nodes}</div><div class="l">bekannte Knoten</div></div>
+    ${o.origin ? `<div class="card"><div class="v ${o.online === 'online' ? 'ok' : ''}">${esc(o.online || '–')}</div>
+      <div class="l">Observer · NF ${o.noise_floor !== null ? fmt(o.noise_floor, 0) : '–'} dBm
+      · Rx ${o.packets_received ?? 0} · ${esc(o.as_of || '')}</div></div>` : ''}
+  </div>
+  <div class="panel"><h2>Traffic pro Stunde (48 h)</h2><canvas id="c-traffic" height="70"></canvas></div>
+  <div class="grid2">
+    <div class="panel"><h2>Kanäle — Klick = Regionen darauf</h2>
+      <table><tr><th>Kanal</th><th class="num">%</th><th class="num">Pakete</th>
+        <th class="num">Meldungen</th><th class="num">Hops Ø</th></tr>
+      ${DATA.channels.map(c => `<tr>
+        <td><a href="#ch/${c.channel_hash}">${esc(c.label)}${c.resolved ? '' : ' <span class="dim">(unbek.)</span>'}</a></td>
+        <td class="num">${(100 * c.n / chTot).toFixed(1)}</td><td class="num">${c.n}</td>
+        <td class="num">${c.msgs}</td><td class="num">${fmt(c.avg_hops)}</td></tr>`).join('')}
+      </table></div>
+    <div class="panel"><h2>Regionen — Klick = Kanäle darin</h2>
+      <table><tr><th>Region (Scope)</th><th class="num">%</th><th class="num">Pakete</th></tr>
+      ${DATA.regions.map(r => `<tr>
+        <td><a href="#region/${encodeURIComponent(r.region)}">#${esc(r.region)}</a></td>
+        <td class="num">${(100 * r.n / regTot).toFixed(1)}</td><td class="num">${r.n}</td></tr>`).join('')}
+      </table>
+      <div class="note">Nur Transport-Flood-Pakete (Route 0/3) tragen einen Regionalcode.</div></div>
+  </div>`;
+  barChart('c-traffic', DATA.hourly.map(h => h.h), DATA.hourly.map(h => h.n),
+           '#0969da');
+}
+
+function viewStats() {
+  const tot = DATA.types.reduce((s, t) => s + t.n, 0) || 1;
+  app.innerHTML = `
+  <div class="grid2">
+    <div class="panel"><h2>Paketarten</h2>
+      <table><tr><th>Typ</th><th class="num">%</th><th class="num">Pakete</th>
+        <th class="num">Hops Ø</th></tr>
+      ${DATA.types.map(t => `<tr><td>${esc(t.type_name)}</td>
+        <td class="num">${(100 * t.n / tot).toFixed(1)}</td><td class="num">${t.n}</td>
+        <td class="num">${fmt(t.avg_hops)}</td></tr>`).join('')}</table></div>
+    <div class="panel"><h2>Herkunft (Pfad-Ursprünge)</h2>
+      <table><tr><th>Repeater</th><th class="num">Pakete</th></tr>
+      ${DATA.origins.map(o => `<tr><td>${esc(o.name)} <span class="dim">${esc((o.hash || '').slice(0, 6))}</span></td><td class="num">${o.n}</td></tr>`).join('')}</table></div>
+  </div>
+  <div class="grid2">
+    <div class="panel"><h2>SNR-Verteilung (dB)</h2><canvas id="c-snr" height="150"></canvas></div>
+    <div class="panel"><h2>Hop-Verteilung</h2><canvas id="c-hops" height="150"></canvas></div>
+  </div>`;
+  barChart('c-snr', DATA.snr_hist.labels, DATA.snr_hist.counts, '#1a7f37', 'SNR (dB)');
+  barChart('c-hops', DATA.hops.map(h => String(h.h)), DATA.hops.map(h => h.n),
+           '#0969da', 'Hops');
+}
+
+function viewMatrix() {
+  const m = DATA.matrix;
+  const maxN = Math.max(1, ...m.channels.flatMap(c => Object.values(c.cells)));
+  app.innerHTML = `
+  <div class="panel" style="overflow-x:auto">
+    <h2>Matrix Kanal × Region (Pakete, ${DATA.window_hours} h)</h2>
+    <table><tr><th>Kanal ↓ \\ Region →</th>
+      ${m.regions.map(r => `<th><a href="#region/${encodeURIComponent(r)}">#${esc(r)}</a></th>`).join('')}
+      <th class="num">Σ</th></tr>
+      ${m.channels.map(c => `<tr>
+        <td><a href="#ch/${c.hash}">${esc(c.label)}${c.resolved ? '' : ' <span class="dim">?</span>'}</a></td>
+        ${m.regions.map(r => { const n = c.cells[r] || 0;
+          return `<td class="num ${n > maxN / 2 ? 'heat2' : n ? 'heat' : ''}">${n || '<span class="dim">·</span>'}</td>`; }).join('')}
+        <td class="num"><strong>${c.tot}</strong></td></tr>`).join('')}
+    </table>
+    <div class="note">Klick auf Kanal → Regionen darauf · Klick auf Region → Kanäle darin.
+      ? = Kanal-Hash noch nicht per MAC aufgelöst.</div>
+  </div>`;
+}
+
+function viewNodes() {
+  const types = [...new Set(DATA.nodes.map(n => n.type).filter(Boolean))].sort();
+  app.innerHTML = `
+  <div class="panel" style="overflow-x:auto">
+    <h2>Stationen (Adverts — offene Netz-Info)</h2>
+    <div style="margin:0 0 10px">
+      <label for="ntype" class="dim">Typ:&nbsp;</label>
+      <select id="ntype" onchange="renderNodesTable()">
+        <option value="">Alle</option>
+        ${types.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}
+      </select>
+      <span class="dim" id="ncount"></span>
+    </div>
+    <div id="nodestable"></div>
+  </div>`;
+  renderNodesTable();
+}
+function renderNodesTable() {
+  const sel = document.getElementById('ntype').value;
+  const rows = DATA.nodes.filter(n => !sel || (n.type || '') === sel);
+  document.getElementById('ncount').textContent = ` — ${rows.length} Stationen`;
+  document.getElementById('nodestable').innerHTML = `
+    <table><tr><th>Station</th><th>Typ</th><th class="num">Adverts</th>
+      <th class="num">Pakete</th><th class="num">SNR Ø</th>
+      <th class="num">Lat</th><th class="num">Lon</th><th>zuletzt</th></tr>
+      ${rows.map(n => `<tr>
+        <td>${esc(n.name || '–')}</td><td>${esc(n.type || '–')}</td>
+        <td class="num">${n.adverts}</td><td class="num">${n.packets}</td>
+        <td class="num">${fmt(n.snr_mean)}</td>
+        <td class="dim num">${n.lat ?? '–'}</td><td class="dim num">${n.lon ?? '–'}</td>
+        <td class="dim">${esc(n.last_seen)}</td></tr>`).join('')}
+    </table>`;
+}
+
+function viewChannel(h) {
+  const info = channelInfo(h);
+  const stat = channelStat(h);
+  const regs = channelRegions(h);
+  const tot = regs.reduce((s, r) => s + r.n, 0) || 1;
+  app.innerHTML = `
+  <a class="back" href="#matrix">← zurück zur Matrix</a>
+  <div class="cards">
+    <div class="card"><div class="v">${stat ? stat.n : (matrixRow(h)?.tot ?? '–')}</div>
+      <div class="l">Pakete auf ${esc(info.label)} (${DATA.window_hours} h)</div></div>
+    ${stat ? `<div class="card"><div class="v">${stat.msgs}</div><div class="l">dedupl. Meldungen</div></div>
+    <div class="card"><div class="v">${fmt(stat.avg_hops)}</div><div class="l">Hops Ø</div></div>
+    <div class="card"><div class="v">${fmt(stat.avg_snr)}</div><div class="l">SNR Ø (dB)</div></div>` : ''}
+  </div>
+  <div class="panel"><h2>Regionen darauf — Klick = Kanäle in der Region</h2>
+    <table><tr><th>Region</th><th class="num">%</th><th class="num">Pakete</th></tr>
+    ${regs.map(r => `<tr>
+      <td><a href="#region/${encodeURIComponent(r.region)}">#${esc(r.region)}</a></td>
+      <td class="num">${(100 * r.n / tot).toFixed(1)}</td><td class="num">${r.n}</td></tr>`).join('') ||
+      '<tr><td colspan="3" class="dim">keine Transport-Flood-Pakete mit Regionalcode</td></tr>'}
+    </table>
+    <div class="note">${info.resolved ? '✓ Kanal per MAC eindeutig aufgelöst.'
+      : 'Hash noch nicht aufgelöst — Name/Key unbekannt (Kandidaten ggf. im Live-Dashboard).'}</div>
+  </div>`;
+}
+
+function viewRegion(name) {
+  const chs = regionChannels(name);
+  const tot = regionTotal(name) || 1;
+  const allRegions = DATA.regions.find(r => r.region === name);
+  app.innerHTML = `
+  <a class="back" href="#matrix">← zurück zur Matrix</a>
+  <div class="cards">
+    <div class="card"><div class="v">${tot}</div><div class="l">Pakete mit Scope #${esc(name)} (${DATA.window_hours} h)</div></div>
+    <div class="card"><div class="v">${chs.length}</div><div class="l">Kanäle darin</div></div>
+    ${allRegions ? `<div class="card"><div class="v">${(100 * allRegions.n / (DATA.regions.reduce((s, r) => s + r.n, 0) || 1)).toFixed(1)} %</div>
+      <div class="l">Anteil am gescopeten Traffic</div></div>` : ''}
+  </div>
+  <div class="panel"><h2>Kanäle darin — Klick = Regionen darauf</h2>
+    <table><tr><th>Kanal</th><th class="num">%</th><th class="num">Pakete</th></tr>
+    ${chs.map(c => `<tr>
+      <td><a href="#ch/${c.hash}">${esc(c.label)}</a></td>
+      <td class="num">${(100 * c.n / tot).toFixed(1)}</td><td class="num">${c.n}</td></tr>`).join('') ||
+      '<tr><td colspan="3" class="dim">keine Daten</td></tr>'}
+    </table>
+    <div class="note">Basiert auf der Matrix (Top-15-Kanäle); nur Transport-Flood-Pakete tragen einen Scope.</div>
+  </div>`;
+}
+
+/* ---------------- Router ---------------- */
+function route() {
+  destroyCharts();
+  const h = location.hash || '#/';
+  const nav = document.getElementById('nav');
+  let view = 'overview', active = 'overview';
+  if (h.startsWith('#ch/')) { view = () => viewChannel(h.slice(4)); active = 'matrix'; }
+  else if (h.startsWith('#region/')) { view = () => viewRegion(decodeURIComponent(h.slice(8))); active = 'matrix'; }
+  else if (h === '#stats') { view = viewStats; active = 'stats'; }
+  else if (h === '#matrix') { view = viewMatrix; active = 'matrix'; }
+  else if (h === '#nodes') { view = viewNodes; active = 'nodes'; }
+  else { view = viewOverview; active = 'overview'; }
+  nav.querySelectorAll('a').forEach(a =>
+    a.classList.toggle('active', a.dataset.view === active));
+  view();
+}
+window.addEventListener('hashchange', route);
+
+document.getElementById('subhead').textContent =
+  `Observer: Heinrich-Hertz-Schule (DB0HHS) · Stand: ${DATA.generated}` +
+  ` · Fenster: ${DATA.window_hours} h · nur Aggregate, keine Inhaltsdaten`;
+route();
+</script>
+</body>
+</html>
