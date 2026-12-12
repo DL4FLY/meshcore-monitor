@@ -26,6 +26,8 @@
 #   SITE_NAME      SITE_REGION
 #   XIAO_PORT      WEB_PORT   INSTALL_DIR  SERVICE_USER
 #   OWNER  EMAIL
+#   EXPORT_PUSH=yes|no  EXPORT_METHOD=sftp|rsync  EXPORT_HOST  EXPORT_PORT
+#   EXPORT_USER  EXPORT_PATH  EXPORT_PWFILE
 #   FEED_ANALYZER_EU=yes|no  FEED_MAPPER=yes|no  FEED_LETSMESH_EU=yes|no
 #   FEED_WAEV=yes|no         FEED_CUSTOM=yes|no  CUSTOM_HOST  CUSTOM_PORT
 #
@@ -58,6 +60,13 @@ INSTALL_DIR="${INSTALL_DIR:-/opt/meshcore-monitor}"
 SERVICE_USER="${SERVICE_USER:-meshmon}"
 OWNER="${OWNER:-}"
 EMAIL="${EMAIL:-}"
+EXPORT_PUSH="${EXPORT_PUSH:-}"
+EXPORT_METHOD="${EXPORT_METHOD:-}"
+EXPORT_HOST="${EXPORT_HOST:-}"
+EXPORT_PORT="${EXPORT_PORT:-}"
+EXPORT_USER="${EXPORT_USER:-}"
+EXPORT_PATH="${EXPORT_PATH:-}"
+EXPORT_PWFILE="${EXPORT_PWFILE:-}"
 FEED_ANALYZER_EU="${FEED_ANALYZER_EU:-}"
 FEED_MAPPER="${FEED_MAPPER:-}"
 FEED_LETSMESH_EU="${FEED_LETSMESH_EU:-}"
@@ -322,6 +331,40 @@ collect_answers() {
         warn "Ohne email-Adresse können Plattformen Missbrauchsmeldungen nicht zustellen."
     fi
 
+    section "Öffentlicher Export-Push (optional)"
+    log "Der Weißlisten-Snapshot (nur Aggregate) kann alle 15 Min an eine"
+    log "öffentliche Seite gepusht werden — Webspace, eigener Server, …"
+    if [ -z "$EXPORT_PUSH" ]; then
+        ask_yn EXPORT_PUSH "Export-Ziel jetzt einrichten?" n
+    fi
+    if [ "$EXPORT_PUSH" = yes ]; then
+        if [ -z "$EXPORT_METHOD" ]; then
+            ask EXPORT_METHOD "Methode (sftp oder rsync)" "sftp"
+        fi
+        if [ -z "$EXPORT_HOST" ]; then ask EXPORT_HOST "Ziel-Host" ""; fi
+        if [ -z "$EXPORT_PORT" ]; then ask EXPORT_PORT "Ziel-Port" "22"; fi
+        if [ -z "$EXPORT_USER" ]; then ask EXPORT_USER "Ziel-Benutzer" ""; fi
+        if [ -z "$EXPORT_PATH" ]; then
+            # Default: eigener Unterordner pro Standort (aus dem Observer-
+            # Namen abgeleitet, URL-sicher) — muss am Ziel vorher existieren
+            local obs_folder
+            obs_folder="$(printf '%s' "$OBSERVER_NAME" | tr '[:lower:]' '[:upper:]' \
+                          | tr -c 'A-Z0-9' '-' | sed 's/--*/-/g; s/^-//; s/-$//')"
+            ask EXPORT_PATH "Ziel-Pfad (eigener Unterordner je Standort; muss am Ziel existieren)" "/$obs_folder"
+        fi
+        if [ "$EXPORT_METHOD" = sftp ] && [ -z "$EXPORT_PWFILE" ]; then
+            ask EXPORT_PWFILE "Passwort-Datei (chmod 600, außerhalb des Repos)" \
+                "/etc/meshcore-monitor/sftp.pass"
+        fi
+        if [ "$EXPORT_METHOD" = sftp ] && [ ! -f "$EXPORT_PWFILE" ]; then
+            warn "Passwort-Datei $EXPORT_PWFILE existiert noch — vor dem ersten Push anlegen:"
+            warn "  sudo mkdir -p \$(dirname $EXPORT_PWFILE) && sudo tee $EXPORT_PWFILE && sudo chmod 600 $_"
+        fi
+        if [ -z "$EXPORT_HOST" ] || [ -z "$EXPORT_USER" ]; then
+            warn "Ziel-Host/-Benutzer unvollständig — der erste Push wird sonst fehlschlagen (config export.target)."
+        fi
+    fi
+
     section "Monitor-App"
     ask WEB_PORT "Web-Dashboard-Port" "$WEB_PORT"
     [[ "$WEB_PORT" =~ ^[0-9]{2,5}$ ]] || die "Ungültiger Port: $WEB_PORT"
@@ -334,6 +377,11 @@ collect_answers() {
     log "  Branding:  ${SITE_NAME}${SITE_REGION:+ · $SITE_REGION}"
     log "  Funk:      ${FREQ_MHZ} MHz, SF$RADIO_SF, BW$RADIO_BW, CR$RADIO_CR — $XIAO_PORT"
     log "  Feeds:     $(feeds_summary)"
+    if [ "$EXPORT_PUSH" = yes ]; then
+        log "  Export:    $EXPORT_METHOD → $EXPORT_USER@$EXPORT_HOST:$EXPORT_PATH"
+    else
+        log "  Export:    nur lokal (kein Push)"
+    fi
     log "  Monitor:   $INSTALL_DIR (User $SERVICE_USER, Web-Port $WEB_PORT)"
 
     if [ "$DRY_RUN" = 1 ]; then
@@ -737,6 +785,19 @@ monitor_install() {
 
     # config.yaml nur anlegen, wenn nicht vorhanden (Idempotenz)
     if [ "$DRY_RUN" != 1 ] && [ ! -f "$INSTALL_DIR/config.yaml" ]; then
+        # Export-Ziel-Block (leer = nur lokaler Snapshot)
+        local target_block="    method: none"
+        if [ "$EXPORT_PUSH" = yes ]; then
+            target_block="    method: $EXPORT_METHOD
+    host: $EXPORT_HOST
+    port: $EXPORT_PORT
+    user: $EXPORT_USER
+    path: $EXPORT_PATH"
+            if [ "$EXPORT_METHOD" = sftp ]; then
+                target_block="$target_block
+    password_file: $EXPORT_PWFILE"
+            fi
+        fi
         cat > "$INSTALL_DIR/config.yaml" <<EOF
 # Meshcore_Monitor — erzeugt von install.sh am $(date '+%Y-%m-%d %H:%M')
 # Anpassen ist jederzeit möglich; private Kanal-Keys GEHEIM halten
@@ -782,7 +843,7 @@ export:
   dir: export
   hours: 168
   target:
-    method: none
+$target_block
 EOF
         ok "config.yaml erzeugt"
     elif [ "$DRY_RUN" != 1 ]; then
@@ -798,6 +859,17 @@ EOF
                 printf '  region: "%s"\n' "$SITE_REGION"
             } >> "$INSTALL_DIR/config.yaml"
             ok "site-Block (Branding: ${SITE_NAME}) in bestehende config.yaml ergänzt"
+        fi
+        if [ "$EXPORT_PUSH" = yes ]; then
+            log ""
+            log "  Push-Ziel manuell in $INSTALL_DIR/config.yaml eintragen:"
+            log "    export.target.method: $EXPORT_METHOD"
+            if [ "$EXPORT_METHOD" = sftp ]; then
+                log "    host: $EXPORT_HOST   user: $EXPORT_USER   path: $EXPORT_PATH"
+                log "    password_file: $EXPORT_PWFILE"
+            else
+                log "    host: $EXPORT_HOST   user: $EXPORT_USER   path: $EXPORT_PATH"
+            fi
         fi
     fi
 
