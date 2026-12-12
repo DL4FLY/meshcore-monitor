@@ -22,6 +22,8 @@ config.yaml.bak-*
 # --- Daten-Intake (Community-Zuflüsse; landet nach Verifikation in
 #     config.yaml/KONTEXT — nicht Teil des Repos) ---
 Kanäle.txt
+# Companion-Backups (Identitäts-Keys, Kontakte, Kanal-Keys — GEHEIM):
+*_meshcore_config_*.json
 
 # --- Private Projektdoku (Schul-Kontext, Betriebs-Details) ---
 KONTEXT.md
