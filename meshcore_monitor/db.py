@@ -142,7 +142,10 @@ class MonitorDB:
     def __init__(self, path: str | Path):
         p = Path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
-        self.con = sqlite3.connect(str(p), timeout=30.0)
+        # check_same_thread=False: Housekeeping-Thread committet periodisch;
+        # SQLite läuft im serialized mode, gleichzeitige Nutzung ist safe.
+        self.con = sqlite3.connect(str(p), timeout=30.0,
+                                   check_same_thread=False)
         self.con.row_factory = sqlite3.Row
         self.con.execute("PRAGMA journal_mode=WAL")
         self.con.execute("PRAGMA synchronous=NORMAL")
@@ -150,6 +153,7 @@ class MonitorDB:
         self._migrate()
         self.con.commit()
         self._since_commit = 0
+        self._last_commit = time.monotonic()
 
     def _migrate(self) -> None:
         """Spalte nachziehen, wenn die DB von einer älteren Version stammt."""
@@ -330,13 +334,17 @@ class MonitorDB:
 
     def _maybe_commit(self) -> None:
         self._since_commit += 1
-        if self._since_commit >= 50:
+        now = time.monotonic()
+        # Zeitbasiert zusätzlich: bei wenig Traffic sonst Minuten sperren
+        if self._since_commit >= 50 or now - self._last_commit >= 60:
             self.con.commit()
             self._since_commit = 0
+            self._last_commit = now
 
     def commit(self) -> None:
         self.con.commit()
         self._since_commit = 0
+        self._last_commit = time.monotonic()
 
     def close(self) -> None:
         try:

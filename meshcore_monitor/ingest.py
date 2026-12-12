@@ -217,14 +217,23 @@ class Ingest:
         except Exception:
             log.exception("Fehler beim Verarbeiten von %s", msg.topic)
 
-    def _cleanup_loop(self):
-        while not self._stop.wait(3600):
+    def _housekeeping_loop(self):
+        """Periodisch: DB-Commit (gibt die Schreibsperre frei, auch bei
+        wenig Pakettraffic — sonst blockiert z. B. enrich; 20 s halten das
+        Sperrfenster unterhalb von enrichs 30-s-Busy-Timeout) + stündlich
+        Retention-Cleanup."""
+        last_cleanup = time.monotonic()
+        while not self._stop.wait(20):
             try:
-                deleted = self.db.cleanup(self.retention_days)
-                if deleted:
-                    log.info("Retention: %d alte Pakete gelöscht", deleted)
+                self.db.commit()
+                now = time.monotonic()
+                if now - last_cleanup >= 3600:
+                    deleted = self.db.cleanup(self.retention_days)
+                    if deleted:
+                        log.info("Retention: %d alte Pakete gelöscht", deleted)
+                    last_cleanup = now
             except Exception:
-                log.exception("Cleanup-Fehler")
+                log.exception("Housekeeping-Fehler")
 
     def run(self):
         import paho.mqtt.client as mqtt  # lazy: Tests laufen ohne paho
@@ -237,7 +246,7 @@ class Ingest:
         client.on_connect = self._on_connect
         client.on_message = self._on_message
         client.reconnect_delay_set(min_delay=2, max_delay=60)
-        threading.Thread(target=self._cleanup_loop, daemon=True).start()
+        threading.Thread(target=self._housekeeping_loop, daemon=True).start()
         log.info("Verbinde mit MQTT %s:%s ...", host, port)
         client.connect(host, port, keepalive=60)
         try:
