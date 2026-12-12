@@ -82,6 +82,9 @@ sendet selbst nie.
 
 ## Installation
 
+**Neuling?** `docs/onboarding.md` ist der Kurzeinrichter: Hardware
+(Was du brauchst) → Modem flashen → Installation.
+
 **Voraussetzungen:** Debian-basiertes Linux mit `systemd` (Raspberry Pi
 OS, Debian, DietPi, Proxmox-LXC), root-Zugang, Internet, XIAO per
 USB-Datenkabel am Rechner (erscheint als `/dev/serial/by-id/…`).
@@ -148,7 +151,9 @@ geplant (`tests/generate_vectors.py`).
 ## Dokumentation
 
 - `docs/observer-feed.md` — Observer-Uplink an meshcore-analyzer.eu
-  & Co: Config, Privacy-Filter, Passiv-Warnung, alternatives Ziele
+  & Co: Config, Privacy-Filter, Passiv-Warnung, alternative Ziele
+- `docs/onboarding.md` — Kurzeinrichter für einen eigenen Observer
+  (Hardware → Flashen → Installation)
 - `docs/protokoll.md` — MeshCore-Wire-Format, Kanal-Keys,
   MAC-Auflösung, Transport-Codes *(in Arbeit)*
 - `docs/installation.md` *(in Arbeit)*
