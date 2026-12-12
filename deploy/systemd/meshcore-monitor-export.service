@@ -1,6 +1,7 @@
 # systemd-Vorlage — wird von install.sh befüllt (siehe meshcore-monitor.service)
 # One-Shot, getriggert vom Timer meshcore-monitor-export.timer (15-Minuten-Takt).
 # Bei export.target.method=none nur lokaler Snapshot, kein Upload.
+# Bei export.enabled=false gar nichts (kein Snapshot, kein Push).
 [Unit]
 Description=Meshcore_Monitor Public-Export (Snapshot + Push)
 

@@ -63,6 +63,7 @@ Rückfragen des Installers (Defaults sind für **KA-Mesh** schon gesetzt):
 - **Kontakt (owner/email)** — für Missbrauchsmeldungen der Plattformen
 - **Export-Push** (optional) — den öffentlichen Snapshot (nur Aggregate)
   alle 15 Min auf Webspace/eigenen Server pushen; Default: aus.
+  Details, Webspace-Vorbereitung & Abschalten: **`docs/export.md`**.
 
 Ohne Rückfragen (z. B. für Testinstallationen):
 

@@ -17,6 +17,11 @@ Push (nur ausgehend, NAT-freundlich):
     SFTP via Paramiko (Passwort oder Key, z. B. Ionos-Webhosting) oder
     rsync (VPS). Paramiko wird lazy importiert — Tests laufen ohne es.
 
+Abschaltbar (drei Stufen, siehe docs/export.md):
+    export.enabled: false        — kompletter Aus (kein Snapshot, kein Push)
+    export.target.method: none   — nur ohne Upload (Snapshot bleibt lokal)
+    Timer deaktivieren           — systemctl disable --now …-export.timer
+
 Cron/Timer auf dem Pi: alle 15 min (siehe deploy/meshcore-monitor-export.*).
 """
 from __future__ import annotations
@@ -225,6 +230,14 @@ def render(data: dict, out_dir: str | Path, site: dict | None = None) -> None:
 
 # ---------------------------------------------------------------- push
 
+def export_enabled(cfg: dict) -> bool:
+    """Kill-Schalter: `export.enabled: false` deaktiviert den öffentlichen
+    Export KOMPLETT (kein Snapshot, kein Push). Default ohne Schlüssel:
+    true — bestehende Configs (ohne das Feld) bleiben unverändert aktiv."""
+    exp = cfg.get("export") or {}
+    return bool(exp.get("enabled", True))
+
+
 def push(cfg: dict, out_dir: str | Path) -> None:
     tgt = (cfg.get("export") or {}).get("target") or {}
     method = tgt.get("method", "none")
@@ -374,6 +387,9 @@ def main(argv=None):
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(name)s %(levelname)s %(message)s")
     cfg = load_config(args.config)
+    if not export_enabled(cfg):
+        log.info("Export deaktiviert (export.enabled: false) — nichts zu tun")
+        return
     exp = cfg.get("export") or {}
     db_path = (cfg.get("database") or {}).get("path", "data/monitor.db")
     out_dir = exp.get("dir", "export")

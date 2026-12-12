@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 from meshcore_monitor.db import MonitorDB
-from meshcore_monitor.export import collect, push
+from meshcore_monitor.export import collect, export_enabled, push
 from meshcore_monitor.ingest import Ingest
 
 HAVE_JINJA = importlib.util.find_spec("jinja2") is not None
@@ -129,6 +129,20 @@ class TestPushConfig(unittest.TestCase):
             push(self._cfg({"method": "telepathie", "host": "h", "user": "u"}),
                  self.out)
         self.assertIn("unbekannte Push-Methode", str(cm.exception))
+
+
+class TestExportEnabledFlag(unittest.TestCase):
+    """export.enabled ist der Kill-Schalter; fehlender Schlüssel = aktiv
+    (Abwärtskompatibilität für bestehende Configs ohne das Feld)."""
+
+    def test_missing_means_enabled(self):
+        self.assertTrue(export_enabled({}))
+        self.assertTrue(export_enabled({"export": {}}))
+        self.assertTrue(export_enabled({"export": {"target": {"method": "none"}}}))
+
+    def test_explicit_flags(self):
+        self.assertFalse(export_enabled({"export": {"enabled": False}}))
+        self.assertTrue(export_enabled({"export": {"enabled": True}}))
 
 
 @unittest.skipUnless(HAVE_JINJA, "jinja2 fehlt (auf dem Pi vorhanden)")

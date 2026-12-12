@@ -68,6 +68,8 @@ site:
 export:
   # Öffentlicher Snapshot — WHITELIST: nur Aggregate + Knoteninfos aus
   # Adverts. Rohpakete, Inhalte und Absendernamen verlassen den Host nie.
+  # Details, Webspace-Vorbereitung & Abschalten (3 Stufen): docs/export.md
+  enabled: true            # false = kompletter Aus (kein Snapshot, kein Push)
   dir: export
   hours: 168               # Auswertungsfenster des Snapshots
   target:
@@ -78,5 +80,6 @@ export:
     # user: dein-user
     # path: /              # Zielordner (Chroot-Root bzw. Pfad im Webroot)
     # password_file: ~/.config/meshcore-monitor/sftp.pass   # chmod 600!
+    # key: ~/.ssh/id_ed25519        # Alternative zum Passwort (SSH-Key)
     # --- oder rsync (z. B. auf einen eigenen Server) ---
     # method: rsync

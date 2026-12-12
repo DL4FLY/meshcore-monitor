@@ -839,7 +839,8 @@ web:
 
 export:
   # Whitelist-Export: nur Aggregate + Advert-Knoteninfos (keine Inhalte,
-  # keine Absendernamen). Push-Ziele und Privacy: docs/observer-feed.md
+  # keine Absendernamen). Ziel & Abschalten: docs/export.md
+  # (MQTT-Uplink an Community-Plattformen: docs/observer-feed.md)
   dir: export
   hours: 168
   target:
@@ -917,7 +918,7 @@ summary() {
     log "   1. XIAO-Modem anstecken (falls noch nicht) — doctor.sh prüft"
     log "   2. Kanal-Namen/-Keys in $INSTALL_DIR/config.yaml eintragen"
     log "   3. Prüfen: sudo ./doctor.sh --install-dir $INSTALL_DIR"
-    log "   4. Öffentlicher Export-Push: docs/observer-feed.md + config export.target"
+    log "   4. Öffentlicher Export-Push: docs/export.md (config: export.target)"
     log ""
 
     if [ -x "$SRC_DIR/doctor.sh" ] && [ "$DRY_RUN" != 1 ]; then

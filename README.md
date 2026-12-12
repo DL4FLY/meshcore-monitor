@@ -129,7 +129,8 @@ Checkout) aktualisiert die Dateien und startet die Services neu —
 - `channels.static` — **private Kanal-Keys: bleiben lokal, nie committen**
 - `regions.names` — Regions-Scopes für die Transport-Code-Auflösung
 - `web` — Dashboard-Bind-Adresse/Port (Firewall beachten)
-- `export.target` — öffentliches Push-Ziel (`none` = nur lokal)
+- `export` — öffentlicher Snapshot & Push-Ziel (`method: none` = nur
+  lokal; `enabled: false` = komplett aus) — Details in `docs/export.md`
 
 ## Tests
 
@@ -154,10 +155,12 @@ geplant (`tests/generate_vectors.py`).
   & Co: Config, Privacy-Filter, Passiv-Warnung, alternative Ziele
 - `docs/onboarding.md` — Kurzeinrichter für einen eigenen Observer
   (Hardware → Flashen → Installation)
+- `docs/configuration.md` — vollständige Referenz von `config.yaml`
+- `docs/export.md` — öffentlicher Snapshot: Ziel einstellen, Webspace
+  vorbereiten, abschalten
 - `docs/protokoll.md` — MeshCore-Wire-Format, Kanal-Keys,
   MAC-Auflösung, Transport-Codes *(in Arbeit)*
 - `docs/installation.md` *(in Arbeit)*
-- `docs/configuration.md` *(in Arbeit)*
 - `docs/privacy.md` *(in Arbeit)*
 - `docs/xiao-kopplung.md` — XIAO flashen & anbinden *(in Arbeit)*
 
