@@ -86,6 +86,33 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g,
   c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = (v, d = 1) => (v === null || v === undefined) ? '–' : Number(v).toFixed(d);
 
+const PAL = ['#0969da','#1a7f37','#bf8700','#8250df','#d1242f','#3192ee',
+             '#fa8a18','#6e7781','#1b7c83','#cf222e','#57606a','#0e7c7b'];
+
+/** Donut mit Prozent im Legendentext + Tooltip (wie lokale Auswertung). */
+function pctDonut(id, labels, data) {
+  const total = data.reduce((a, b) => a + b, 0) || 1;
+  charts[id] = new Chart(document.getElementById(id), {
+    type: 'doughnut',
+    data: { labels: labels.map((l, i) =>
+              `${l}  ${(100 * data[i] / total).toFixed(1)} %`),
+            datasets: [{ data, backgroundColor: PAL }] },
+    options: { plugins: {
+      legend: { position: 'right',
+                labels: { boxWidth: 12, font: { size: 11 } } },
+      tooltip: { callbacks: { label: ctx =>
+        ` ${ctx.label} — ${ctx.parsed} Pakete` } } } }
+  });
+}
+
+/** Top-k-Einträge, Rest als „andere"-Scheibe. */
+function topPlusOther(labels, data, k = 8) {
+  if (labels.length <= k) return [labels, data];
+  const rest = data.slice(k).reduce((a, b) => a + b, 0);
+  return [labels.slice(0, k).concat('andere'),
+          data.slice(0, k).concat(rest)];
+}
+
 function channelInfo(h) {
   h = String(h);
   const rows = DATA.channels.filter(c => String(c.channel_hash) === h);
@@ -191,7 +218,19 @@ function viewStats() {
   const tot = DATA.types.reduce((s, t) => s + t.n, 0) || 1;
   app.innerHTML = `
   <div class="grid2">
-    <div class="panel"><h2>Paketarten</h2>
+    <div class="panel"><h2>Paketarten (%)</h2>
+      <canvas id="c-types" height="190"></canvas></div>
+    <div class="panel"><h2>Kanal-Anteil (%)</h2>
+      <canvas id="c-chshare" height="190"></canvas>
+      <div class="note">Pro MAC-Name getrennt — kollidierende Hashes als
+        eigene Scheiben, anonyme Pakete als „(gemischt)".</div></div>
+  </div>
+  <div class="grid2">
+    <div class="panel"><h2>SNR-Verteilung (dB)</h2><canvas id="c-snr" height="150"></canvas></div>
+    <div class="panel"><h2>Hop-Verteilung</h2><canvas id="c-hops" height="150"></canvas></div>
+  </div>
+  <div class="grid2">
+    <div class="panel"><h2>Paketarten (Detail)</h2>
       <table><tr><th>Typ</th><th class="num">%</th><th class="num">Pakete</th>
         <th class="num">Hops Ø</th></tr>
       ${DATA.types.map(t => `<tr><td>${esc(t.type_name)}</td>
@@ -200,14 +239,14 @@ function viewStats() {
     <div class="panel"><h2>Herkunft (Pfad-Ursprünge)</h2>
       <table><tr><th>Repeater</th><th class="num">Pakete</th></tr>
       ${DATA.origins.map(o => `<tr><td>${esc(o.name)} <span class="dim">${esc((o.hash || '').slice(0, 6))}</span></td><td class="num">${o.n}</td></tr>`).join('')}</table></div>
-  </div>
-  <div class="grid2">
-    <div class="panel"><h2>SNR-Verteilung (dB)</h2><canvas id="c-snr" height="150"></canvas></div>
-    <div class="panel"><h2>Hop-Verteilung</h2><canvas id="c-hops" height="150"></canvas></div>
   </div>`;
   barChart('c-snr', DATA.snr_hist.labels, DATA.snr_hist.counts, '#1a7f37', 'SNR (dB)');
   barChart('c-hops', DATA.hops.map(h => String(h.h)), DATA.hops.map(h => h.n),
            '#0969da', 'Hops');
+  pctDonut('c-types', DATA.types.map(t => t.type_name), DATA.types.map(t => t.n));
+  const [cl, cd] = topPlusOther(DATA.channels.map(c => c.label),
+                                DATA.channels.map(c => c.n));
+  pctDonut('c-chshare', cl, cd);
 }
 
 function viewMatrix() {

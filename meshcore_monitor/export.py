@@ -66,6 +66,40 @@ def _exact_names(con, private_names=frozenset()) -> dict[int, str]:
     return out
 
 
+def _channel_groups(con, since, priv_set, exact, limit):
+    """Kanal-Gruppen für ein Zeitfenster: PRO MAC-NAME eine Zeile
+    (Kollisions-Auflösung). Private Namen bleiben anonym; anonyme
+    Pakete auf einem benannten Hash werden als „0xNN (gemischt)"
+    ausgewiesen. Roh-Namen tauchen bewusst nirgends auf."""
+    rows = con.execute(
+            """SELECT channel_hash, channel_mac_name, COUNT(*) n,
+                      COUNT(DISTINCT pkey_hash) msgs,
+                      ROUND(AVG(hash_count),1) avg_hops, ROUND(AVG(snr),1) avg_snr
+               FROM packets WHERE ts > ? AND valid=1 AND channel_hash IS NOT NULL
+               GROUP BY channel_hash, channel_mac_name
+               ORDER BY n DESC LIMIT ?""",
+            (since, limit)).fetchall()
+    named = {r["channel_hash"] for r in rows
+             if r["channel_mac_name"] and r["channel_mac_name"] not in priv_set}
+    out = []
+    for r in rows:
+        d = dict(r)
+        nm = r["channel_mac_name"]
+        nm = nm if (nm and nm not in priv_set) else None
+        d.pop("channel_mac_name", None)   # Rohname darf nie exportiert werden
+        d["name"] = nm
+        d["resolved"] = bool(nm)
+        if nm:
+            d["label"] = nm
+        elif r["channel_hash"] in named:
+            d["label"] = f"0x{r['channel_hash']:02x} (gemischt)"
+        else:
+            d["label"] = exact.get(r["channel_hash"],
+                                   f"0x{r['channel_hash']:02x}")
+        out.append(d)
+    return out
+
+
 def _node_name_map(con) -> tuple[dict, dict, dict]:
     rows = con.execute(
         "SELECT hash1, hash2, hash3, name FROM nodes WHERE name IS NOT NULL"
@@ -133,38 +167,24 @@ def collect(db_path: str | Path, hours: int = 168, private_names=None) -> dict:
            GROUP BY type_name ORDER BY n DESC""", (since,)).fetchall()]
 
     # Kanal-Übersicht: PRO MAC-NAME getrennt (Kollisions-Auflösung —
-    # Nutzer-Wunsch 12.12.). Private Namen bleiben anonym; ein Hash mit
-    # benannten und unbenannten Paketen zeigt beide Zeilen, die anonyme
-    # als „0xNN (gemischt)".
+    # Nutzer-Wunsch 12.12.); Details siehe _channel_groups().
     priv_set = frozenset(private_names or ())
-    ch_group_rows = con.execute(
-            """SELECT channel_hash, channel_mac_name, COUNT(*) n,
-                      COUNT(DISTINCT pkey_hash) msgs,
-                      ROUND(AVG(hash_count),1) avg_hops, ROUND(AVG(snr),1) avg_snr
-               FROM packets WHERE ts > ? AND valid=1 AND channel_hash IS NOT NULL
-               GROUP BY channel_hash, channel_mac_name
-               ORDER BY n DESC LIMIT 30""",
-            (since,)).fetchall()
-    named_hashes = {r["channel_hash"] for r in ch_group_rows
-                    if r["channel_mac_name"] and r["channel_mac_name"] not in priv_set}
-    data["channels"] = []
-    for r in ch_group_rows:
-        d = dict(r)
-        nm = r["channel_mac_name"]
-        nm = nm if (nm and nm not in priv_set) else None
-        d.pop("channel_mac_name", None)   # Rohname darf nie exportiert werden
-        d["name"] = nm
-        d["resolved"] = bool(nm)
-        if nm:
-            d["label"] = nm
-        elif r["channel_hash"] in named_hashes:
-            d["label"] = f"0x{r['channel_hash']:02x} (gemischt)"
-        else:
-            d["label"] = ch_label(r["channel_hash"])
-        data["channels"].append(d)
+    data["channels"] = _channel_groups(con, since, priv_set, exact, 30)
     tot_ch = sum(c["n"] for c in data["channels"]) or 1
     for c in data["channels"]:
         c["pct"] = round(100 * c["n"] / tot_ch, 1)
+
+    # Kompakt-Widget (Einbettung auf Homepages): 24-h-Zähler +
+    # Donut-Daten Paketarten/Kanäle — reine Aggregate.
+    data["widget"] = {
+        "packets_24h": data["totals"]["packets_24h"],
+        "types": [dict(r) for r in con.execute(
+            """SELECT type_name, COUNT(*) n FROM packets
+               WHERE ts > ? AND valid=1 AND type_name IS NOT NULL
+               GROUP BY type_name ORDER BY n DESC LIMIT 10""",
+            (day,)).fetchall()],
+        "channels": _channel_groups(con, day, priv_set, exact, 10),
+    }
 
     data["regions"] = [dict(r) for r in con.execute(
         """SELECT region, COUNT(*) n FROM packets
@@ -259,6 +279,11 @@ def render(data: dict, out_dir: str | Path, site: dict | None = None) -> None:
     (out / "index.html").write_text(html, encoding="utf-8")
     (out / "data.json").write_text(
         json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    # Kompakt-Widget für die Einbettung auf Homepages (iframe) —
+    # eigener, schlanker Aufbau ohne Navigation.
+    (out / "widget.html").write_text(
+        env.get_template("widget.html").render(data=data, site=site or {}),
+        encoding="utf-8")
 
 
 # ---------------------------------------------------------------- push

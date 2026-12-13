@@ -9,7 +9,8 @@ eigenen Webspace als Ziel vorbereitet. Alle Angaben sind verallgemeinert
 ## Was der Snapshot enthält (Whitelist)
 
 Alle 15 Minuten erzeugt `meshcore_monitor/export.py` einen statischen
-Snapshot im lokalen `export/`-Ordner (`index.html` + `data.json`):
+Snapshot im lokalen `export/`-Ordner (`index.html` + `data.json` +
+`widget.html`):
 
 - Traffic-Zählungen (Pakete/24 h, Stundenverlauf), Paketarten,
   Kanal-/Regionen-Anteile (Kanalnamen-Kollisionen pro MAC-Name
@@ -22,6 +23,22 @@ Snapshot im lokalen `export/`-Ordner (`index.html` + `data.json`):
 Absendernamen, private Kanal-Namen. Die Export-Queries **sind** die
 Whitelist — im Code dokumentiert und durch Tests erzwungen
 (`tests/test_export.py`).
+
+## Kompakt-Widget für Homepages
+
+`widget.html` ist eine schlanke, selbstständige Seite (kein Navigation
+- Framework) mit dem 24-h-Paketezähler und zwei Kreisdiagrammen
+(Paketarten, Kanäle — pro MAC-Name getrennt). Einbettung per iframe:
+
+```html
+<iframe src="https://ka-mesh.de/live/widget.html"
+        width="740" height="300" style="border:0" loading="lazy"></iframe>
+```
+
+Das Widget nutzt dieselben aggregierten Daten wie der Snapshot (gleiche
+Whitelist, keine Inhalte/Rohpakete, private Kanalnamen anonym) und wird
+wie der Rest im 15-Minuten-Takt neu erzeugt. Auf der Schul-Observer-
+Seite unter `/live/widget.html`, auf der HQ-Seite unter `/live/hq/widget.html`.
 
 ## Wo das Ziel eingestellt wird
 

@@ -157,10 +157,12 @@ class TestExportRender(unittest.TestCase):
                     "regions": [], "hops": [],
                     "matrix": {"regions": [], "channels": []},
                     "nodes": [], "snr_hist": {"labels": [], "counts": []},
+                    "widget": {"packets_24h": 0, "types": [], "channels": []},
                     "origins": []}
             render(data, td)
             self.assertTrue((Path(td) / "index.html").exists())
             self.assertTrue((Path(td) / "data.json").exists())
+            self.assertTrue((Path(td) / "widget.html").exists())
 
 
 class TestExportChannelDelivery(unittest.TestCase):
@@ -272,6 +274,23 @@ class TestChannelNameSplit(unittest.TestCase):
                     if c["label"] == "0x5a (gemischt)"]
         # anonyme Zeile (1) + privatisierte Zeile (1) — beide „gemischt"
         self.assertEqual(sum(c["n"] for c in gemischt), 2)
+
+    def test_widget_data_aggregate_only(self):
+        """Widget-Daten (Homepage-Einbettung): 24-h-Zähler + Kanalsplit,
+        ebenfalls ohne private Namen / Rohfelder."""
+        self.db.insert_packet({
+            "ts": time.time(), "raw": "00", "valid": 1,
+            "channel_hash": 0x5A, "channel_mac_name": "Pinguinkolonie"})
+        self.db.commit()
+        data = collect(self.db_path, private_names={"Pinguinkolonie"})
+        w = data["widget"]
+        self.assertEqual(w["packets_24h"], data["totals"]["packets_24h"])
+        labels = {c["label"] for c in w["channels"]}
+        self.assertIn("#test-bw", labels)
+        self.assertIn("0x5a (gemischt)", labels)
+        self.assertNotIn("Pinguinkolonie", json.dumps(w))
+        for c in w["channels"]:
+            self.assertNotIn("channel_mac_name", c)
 
 
 if __name__ == "__main__":

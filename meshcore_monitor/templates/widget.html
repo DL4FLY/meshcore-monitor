@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MeshCore — 24 h</title>
+<!--
+  Kompakt-Widget für die Einbettung auf Homepages (iframe), z. B.:
+  <iframe src="https://ka-mesh.de/live/widget.html"
+          width="740" height="300" style="border:0" loading="lazy"></iframe>
+  Daten: eingebettetes Aggregat (data.widget) — keine Rohpakete, keine
+  Inhalte, private Kanalnamen anonym (gleiche Whitelist wie index.html).
+-->
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<style>
+  :root { --bg:#ffffff; --border:#d8dee4; --text:#1f2328;
+          --dim:#59636e; --accent:#0969da; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  .wrap { display:flex; gap:14px; align-items:stretch;
+          padding:12px 14px; flex-wrap:wrap; }
+  .stat { min-width:120px; display:flex; flex-direction:column;
+          justify-content:center; }
+  .stat .big { font-size:34px; font-weight:800; color:var(--accent);
+               font-variant-numeric:tabular-nums; line-height:1.1; }
+  .stat .lbl { color:var(--dim); font-weight:600; margin-top:2px; }
+  .stat .sub { color:var(--dim); font-size:11px; margin-top:8px; }
+  .chart { flex:1 1 220px; min-width:220px; }
+  .chart h2 { margin:0 0 6px; font-size:12px; color:var(--accent);
+              text-transform:uppercase; letter-spacing:.04em; }
+  canvas { max-height:170px; }
+  a { color:var(--accent); text-decoration:none; }
+  a:hover { text-decoration:underline; }
+  @media (max-width:560px) { .wrap { flex-direction:column; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="stat">
+    <div class="big" id="n24">–</div>
+    <div class="lbl">Pakete (24&nbsp;h)</div>
+    <div class="sub" id="sub"></div>
+  </div>
+  <div class="chart"><h2>Paketarten</h2><canvas id="c-types"></canvas></div>
+  <div class="chart"><h2>Kanäle</h2><canvas id="c-ch"></canvas></div>
+</div>
+<script>
+const W = {{ data.widget | tojson }};
+const PAL = ['#0969da','#1a7f37','#bf8700','#8250df','#d1242f','#3192ee',
+             '#fa8a18','#6e7781','#1b7c83','#cf222e'];
+
+document.getElementById('n24').textContent =
+    (W.packets_24h ?? 0).toLocaleString('de-DE');
+
+function donut(id, labels, data) {
+  const total = data.reduce((a, b) => a + b, 0) || 1;
+  new Chart(document.getElementById(id), {
+    type: 'doughnut',
+    data: { labels: labels.map((l, i) =>
+              `${l}  ${(100 * data[i] / total).toFixed(0)} %`),
+            datasets: [{ data, backgroundColor: PAL }] },
+    options: {
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { position: 'right',
+                  labels: { boxWidth: 10, font: { size: 10 } } },
+        tooltip: { callbacks: { label: ctx =>
+          ` ${ctx.label} — ${ctx.parsed} Pakete` } }
+      }
+    }
+  });
+}
+
+function topPlusOther(labels, data, k = 6) {
+  if (labels.length <= k) return [labels, data];
+  const rest = data.slice(k).reduce((a, b) => a + b, 0);
+  return [labels.slice(0, k).concat('andere'),
+          data.slice(0, k).concat(rest)];
+}
+
+donut('c-types',
+      ...topPlusOther(W.types.map(t => t.type_name),
+                      W.types.map(t => t.n)));
+donut('c-ch',
+      ...topPlusOther(W.channels.map(c => c.label),
+                      W.channels.map(c => c.n)));
+
+document.getElementById('sub').innerHTML =
+    'Stand ' + ('{{ data.generated }}') +
+    ' · <a href="." target="_blank" rel="noopener">Details</a>';
+</script>
+</body>
+</html>
