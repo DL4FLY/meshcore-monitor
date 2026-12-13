@@ -53,6 +53,13 @@ sofort per MAC nachträglich aufgelöst; neue Pakete greifen die Namen
 innerhalb von ~20 s auf. (Nur in der `config.yaml` gepflegte Namen
 erfordern einen Neustart.)
 
+**Dauerhafte Kuratierung:** Längerfristig gepflegte Kanalnamen gehören in
+`channels.known` der `config.yaml` — diese Liste übersteht einen
+DB-Reset und lässt sich auf mehreren Hosts (z. B. mehreren Observern)
+identisch halten. Runtime-Einträge über `/channels` liegen ausschließlich
+in der Datenbank und sind für temporäre Ergänzungen gedacht: bei einem
+DB-Reset gehen sie verloren.
+
 ## `regions` — Transport-Code-Auflösung
 
 | Schlüssel | Bedeutung |
