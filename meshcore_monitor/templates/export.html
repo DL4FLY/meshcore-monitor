@@ -113,24 +113,11 @@ function topPlusOther(labels, data, k = 8) {
           data.slice(0, k).concat(rest)];
 }
 
-function channelInfo(h) {
-  h = String(h);
-  const rows = DATA.channels.filter(c => String(c.channel_hash) === h);
-  const names = rows.map(c => c.name).filter(Boolean);
-  const m = DATA.matrix.channels.find(c => String(c.hash) === h);
-  return {
-    label: m ? m.label
-      : (names.length ? names.join(' / ')
-         : '0x' + Number(h).toString(16).padStart(2, '0')),
-    resolved: names.length > 0,
-    rows
-  };
+function matrixRow(key) {
+  return DATA.matrix.channels.find(c => c.key === key);
 }
-function matrixRow(h) {
-  return DATA.matrix.channels.find(c => String(c.hash) === String(h));
-}
-function channelRegions(h) {
-  const row = matrixRow(h);
+function channelRegions(key) {
+  const row = matrixRow(key);
   if (!row) return [];
   return Object.entries(row.cells)
     .map(([region, n]) => ({ region, n }))
@@ -138,7 +125,7 @@ function channelRegions(h) {
 }
 function regionChannels(r) {
   return DATA.matrix.channels
-    .map(c => ({ hash: c.hash, label: c.label, n: c.cells[r] || 0 }))
+    .map(c => ({ key: c.key, label: c.label, n: c.cells[r] || 0 }))
     .filter(c => c.n > 0)
     .sort((a, b) => b.n - a.n);
 }
@@ -148,9 +135,11 @@ function regionTotal(r) {
 function regionSum() {
   return DATA.matrix.channels.reduce((s, c) => s + c.tot, 0) || 1;
 }
-function channelStat(h) {
-  // Mehrere Kanalnamen können auf einem Hash liegen → aggregieren
-  const rows = DATA.channels.filter(c => String(c.channel_hash) === String(h));
+function channelStat(hNum, nm) {
+  // Zeilen pro MAC-Name auf einem Hash → auf Hash + Name filtern
+  // (anonyme Zeile: name == null/leer)
+  const rows = DATA.channels.filter(c =>
+    c.channel_hash === hNum && (c.name || '') === (nm || ''));
   if (!rows.length) return null;
   const n = rows.reduce((s, c) => s + c.n, 0);
   const msgs = rows.reduce((s, c) => s + c.msgs, 0);
@@ -259,7 +248,7 @@ function viewMatrix() {
       ${m.regions.map(r => `<th><a href="#region/${encodeURIComponent(r)}">#${esc(r)}</a></th>`).join('')}
       <th class="num">Σ</th></tr>
       ${m.channels.map(c => `<tr>
-        <td><a href="#ch/${c.hash}">${esc(c.label)}${c.resolved ? '' : ' <span class="dim">?</span>'}</a></td>
+        <td><a href="#ch/${encodeURIComponent(c.key)}">${esc(c.label)}${c.resolved ? '' : ' <span class="dim">?</span>'}</a></td>
         ${m.regions.map(r => { const n = c.cells[r] || 0;
           return `<td class="num ${n > maxN / 2 ? 'heat2' : n ? 'heat' : ''}">${n || '<span class="dim">·</span>'}</td>`; }).join('')}
         <td class="num"><strong>${c.tot}</strong></td></tr>`).join('')}
@@ -339,20 +328,23 @@ function deliveryPanels(dl) {
   </div>`;
 }
 
-function viewChannel(h) {
-  const info = channelInfo(h);
-  const stat = channelStat(h);
-  const regs = channelRegions(h);
+function viewChannel(key) {
+  // key = "5a|#test-bw" (Hash|MAC-Name) — anonyme Zeilen: "af|"
+  const bar = key.indexOf('|');
+  const hNum = parseInt(key.slice(0, bar), 16);
+  const nm = key.slice(bar + 1);
+  const row = matrixRow(key);
+  if (!row) { location.hash = '#matrix'; return; }
+  const stat = channelStat(hNum, nm);
+  const regs = channelRegions(key);
   const tot = regs.reduce((s, r) => s + r.n, 0) || 1;
-  const dl = matrixRow(h)?.delivery || null;
-  const cardTitle = info.rows.length > 1
-      ? "Hash 0x" + Number(h).toString(16).padStart(2, "0")
-      : esc(info.label);
+  const dl = row.delivery || null;
+  const split = DATA.channels.filter(c => c.channel_hash === hNum);
   app.innerHTML = `
   <a class="back" href="#matrix">← zurück zur Matrix</a>
   <div class="cards">
-    <div class="card"><div class="v">${stat ? stat.n : (matrixRow(h)?.tot ?? '–')}</div>
-      <div class="l">Pakete auf ${cardTitle} (${DATA.window_hours} h)</div></div>
+    <div class="card"><div class="v">${stat ? stat.n : row.tot}</div>
+      <div class="l">Pakete auf ${esc(row.label)} (${DATA.window_hours} h)</div></div>
     ${stat ? `<div class="card"><div class="v">${stat.msgs}</div><div class="l">dedupl. Meldungen</div></div>
     <div class="card"><div class="v">${fmt(stat.avg_hops)}</div><div class="l">Hops Ø</div></div>
     <div class="card"><div class="v">${fmt(stat.avg_snr)}</div><div class="l">SNR Ø (dB)</div></div>` : ''}
@@ -364,12 +356,12 @@ function viewChannel(h) {
       <td class="num">${(100 * r.n / tot).toFixed(1)}</td><td class="num">${r.n}</td></tr>`).join('') ||
       '<tr><td colspan="3" class="dim">keine Transport-Flood-Pakete mit Regionalcode</td></tr>'}
     </table>
-    <div class="note">${info.resolved ? '✓ Kanal per MAC eindeutig aufgelöst.'
+    <div class="note">${row.resolved ? '✓ Kanal per MAC eindeutig aufgelöst.'
       : 'Hash noch nicht aufgelöst — Name/Key unbekannt (Kandidaten ggf. im Live-Dashboard).'}</div></div>
-  ${info.rows.length ? `<div class="panel"><h2>Namens-Aufteilung auf diesem Hash</h2>
+  ${split.length ? `<div class="panel"><h2>Namens-Aufteilung auf diesem Hash</h2>
     <table><tr><th>Kanal</th><th class="num">%</th><th class="num">Pakete</th>
       <th class="num">Meldungen</th></tr>
-    ${info.rows.map(c => `<tr><td>${esc(c.label)}${c.name ? ' ✓' : ''}</td>
+    ${split.map(c => `<tr><td>${esc(c.label)}${c.name ? ' ✓' : ''}</td>
       <td class="num">${c.pct}</td><td class="num">${c.n}</td>
       <td class="num">${c.msgs}</td></tr>`).join('')}</table>
     <div class="note">Gleicher Kanal-Hash, getrennter MAC-Nachweis — „(gemischt)" =
@@ -392,7 +384,7 @@ function viewRegion(name) {
   <div class="panel"><h2>Kanäle darin — Klick = Regionen darauf</h2>
     <table><tr><th>Kanal</th><th class="num">%</th><th class="num">Pakete</th></tr>
     ${chs.map(c => `<tr>
-      <td><a href="#ch/${c.hash}">${esc(c.label)}</a></td>
+      <td><a href="#ch/${encodeURIComponent(c.key)}">${esc(c.label)}</a></td>
       <td class="num">${(100 * c.n / tot).toFixed(1)}</td><td class="num">${c.n}</td></tr>`).join('') ||
       '<tr><td colspan="3" class="dim">keine Daten</td></tr>'}
     </table>
@@ -406,7 +398,7 @@ function route() {
   const h = location.hash || '#/';
   const nav = document.getElementById('nav');
   let view = 'overview', active = 'overview';
-  if (h.startsWith('#ch/')) { view = () => viewChannel(h.slice(4)); active = 'matrix'; }
+  if (h.startsWith('#ch/')) { view = () => viewChannel(decodeURIComponent(h.slice(4))); active = 'matrix'; }
   else if (h.startsWith('#region/')) { view = () => viewRegion(decodeURIComponent(h.slice(8))); active = 'matrix'; }
   else if (h === '#stats') { view = viewStats; active = 'stats'; }
   else if (h === '#matrix') { view = viewMatrix; active = 'matrix'; }

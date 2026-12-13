@@ -224,6 +224,34 @@ class TestExportChannelDelivery(unittest.TestCase):
         self.assertEqual(mch["delivery"]["pathed"], 3)
         self.assertNotIn("Pinguinkolonie", json.dumps(data))
 
+    def test_matrix_split_by_name(self):
+        """Kollidierender Hash wird in der Matrix PRO MAC-Name
+        aufgesplittet: benannte Zeilen mit eigenen Zellen +
+        name-gefilterter Delivery; der anonyme Rest = „0x5a (gemischt)"
+        (Delivery hash-weit, wie im Live-Dashboard)."""
+        now = time.time()
+        for nm, path in [("#karlsruhe", ["a7be28", "dead01"]),
+                         ("#karlsruhe", ["a7be28", "dead01"]),
+                         ("#test-bw", ["dead01"])]:
+            self.db.insert_packet({
+                "ts": now, "raw": "00", "valid": 1, "path": path,
+                "upstream": path[-1], "channel_hash": 0x5A,
+                "region": "de-bw", "channel_mac_name": nm})
+        self.db.commit()
+        data = collect(self.db_path)
+        by_label = {c["label"]: c for c in data["matrix"]["channels"]}
+        self.assertEqual(by_label["#karlsruhe"]["tot"], 2)
+        self.assertEqual(by_label["#karlsruhe"]["name"], "#karlsruhe")
+        self.assertEqual(by_label["#karlsruhe"]["key"], "5a|#karlsruhe")
+        self.assertEqual(by_label["#karlsruhe"]["cells"], {"de-bw": 2})
+        self.assertEqual(by_label["#test-bw"]["tot"], 1)
+        # setUp: 2 anonyme Pakete auf 0x5a (de-bw-ka) → gemischt-Zeile
+        self.assertEqual(by_label["0x5a (gemischt)"]["tot"], 2)
+        # Delivery: benannt → auf Name gefiltert; anonym → hash-weit
+        self.assertEqual(by_label["#karlsruhe"]["delivery"]["total"], 2)
+        self.assertEqual(by_label["#test-bw"]["delivery"]["total"], 1)
+        self.assertEqual(by_label["0x5a (gemischt)"]["delivery"]["total"], 5)
+
 
 class TestChannelNameSplit(unittest.TestCase):
     """Kanal-Übersicht im Export: kollidierende Hashes werden pro

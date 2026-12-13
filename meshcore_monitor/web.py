@@ -570,7 +570,8 @@ def matrix(request: Request, hours: int = 24, ch: str | None = None,
         key = (h, nm)
         g_tot[key] = g_tot.get(key, 0) + r["n"]
         reg_tot[r["region"]] = reg_tot.get(r["region"], 0) + r["n"]
-        cell.setdefault(key, {})[r["region"]] = r["n"]
+        cd = cell.setdefault(key, {})
+        cd[r["region"]] = cd.get(r["region"], 0) + r["n"]
     named_hashes = {h for (h, nm) in g_tot if nm}
     g_order = sorted(g_tot, key=lambda k: -g_tot[k])[:15]
     reg_order = sorted(reg_tot, key=lambda r: -reg_tot[r])

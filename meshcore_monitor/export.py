@@ -123,16 +123,10 @@ def collect(db_path: str | Path, hours: int = 168, private_names=None) -> dict:
     now = time.time()
     since = now - hours * 3600
     day = now - 86400
-    exact = _exact_names(con, frozenset(private_names or ()))
     m3, m2, m1 = _node_name_map(con)
 
     def resolve(h):
         return m3.get(h) or m2.get(h) or m1.get((h or "")[:2]) or (h[:6] if h else None)
-
-    def ch_label(h):
-        if h in exact:
-            return exact[h]
-        return f"0x{h:02x}"
 
     data: dict = {
         "generated": datetime.now().strftime("%d.%m.%Y %H:%M"),
@@ -197,38 +191,62 @@ def collect(db_path: str | Path, hours: int = 168, private_names=None) -> dict:
         """SELECT COALESCE(hash_count,0) h, COUNT(*) n FROM packets
            WHERE ts > ? AND valid=1 GROUP BY h ORDER BY h""", (since,)).fetchall()]
 
-    # Matrix Kanal×Region (Aggregate-Zählungen)
-    mat: dict[int, dict[str, int]] = {}
+    # Matrix Kanal×Region — Zeilen PRO MAC-Name (wie data["channels"]:
+    # Kollisionen getrennt; anonym = „0xNN", mit benannten Geschwistern
+    # „0xNN (gemischt)"), Zellen je Region (nur Transport-Flood-Pakete
+    # tragen einen Region-Code). Private Namen bleiben anonym.
+    cells: dict[tuple, dict[str, int]] = {}
     reg_tot: dict[str, int] = {}
-    ch_tot: dict[int, int] = {}
     for r in con.execute(
-            """SELECT channel_hash, region, COUNT(*) n FROM packets
+            """SELECT channel_hash, channel_mac_name, region, COUNT(*) n
+               FROM packets
                WHERE ts > ? AND valid=1 AND channel_hash IS NOT NULL
                  AND region != '' AND region IS NOT NULL
-               GROUP BY channel_hash, region""", (since,)).fetchall():
-        mat.setdefault(r["channel_hash"], {})[r["region"]] = r["n"]
+               GROUP BY channel_hash, channel_mac_name, region""",
+            (since,)).fetchall():
+        h = r["channel_hash"]
+        nm = r["channel_mac_name"]
+        nm = nm if (nm and nm not in priv_set) else None
+        d = cells.setdefault((h, nm), {})
+        d[r["region"]] = d.get(r["region"], 0) + r["n"]
         reg_tot[r["region"]] = reg_tot.get(r["region"], 0) + r["n"]
-        ch_tot[r["channel_hash"]] = ch_tot.get(r["channel_hash"], 0) + r["n"]
-    data["matrix"] = {
-        "regions": sorted(reg_tot, key=lambda r: -reg_tot[r]),
-        "channels": [{"hash": h, "label": ch_label(h), "resolved": h in exact,
-                      "cells": mat[h], "tot": ch_tot[h]}
-                     for h in sorted(ch_tot, key=lambda h: -ch_tot[h])[:15]],
-    }
+    named_m = {h for (h, nm) in cells if nm}
 
-    # Pfad-Analyse pro Matrix-Kanal (Whitelist-Frage geprüft: das sind
-    # Aggregat-Metadaten über Pfad-Strukturen — Repeater-Namen aus
-    # offenen Adverts, Zählwerte, Ketten. Keine Inhalte, keine Absender,
-    # keine Rohpakete; private Kanäle bleiben über ch_label anonym.)
-    for c in data["matrix"]["channels"]:
-        d = path_delivery_stats(con, since, where="channel_hash = ?",
-                                args=[c["hash"]], limit_repe=8,
-                                limit_origin=5, limit_chain=5)
-        for e in d["repeaters"] + d["chains"]:
+    mat_channels = []
+    for (h, nm), d in sorted(cells.items(),
+                             key=lambda kv: -sum(kv[1].values()))[:15]:
+        if nm:
+            label = nm
+        elif h in named_m:
+            label = f"0x{h:02x} (gemischt)"
+        else:
+            label = f"0x{h:02x}"
+        c = {"key": f"{h:02x}|{nm or ''}", "hash": h, "name": nm,
+             "label": label, "resolved": bool(nm), "cells": d,
+             "tot": sum(d.values())}
+        # Pfad-Analyse pro Matrix-Kanal (Whitelist-Frage geprüft: das sind
+        # Aggregat-Metadaten über Pfad-Strukturen — Repeater-Namen aus
+        # offenen Adverts, Zählwerte, Ketten. Keine Inhalte, keine Absender,
+        # keine Rohpakete; private Kanäle bleiben anonym (Zeile ohne Name).)
+        # Benannte Zeilen: Delivery auf Name gefiltert; anonyme Zeilen:
+        # hash-weit (wie im Live-Dashboard).
+        if nm:
+            where, args = "channel_hash = ? AND channel_mac_name = ?", [h, nm]
+        else:
+            where, args = "channel_hash = ?", [h]
+        dl = path_delivery_stats(con, since, where=where, args=args,
+                                 limit_repe=8, limit_origin=5, limit_chain=5)
+        for e in dl["repeaters"] + dl["chains"]:
             if e.get("last"):
                 e["last"] = datetime.fromtimestamp(
                     e["last"]).strftime("%d.%m. %H:%M")
-        c["delivery"] = d
+        c["delivery"] = dl
+        mat_channels.append(c)
+
+    data["matrix"] = {
+        "regions": sorted(reg_tot, key=lambda r: -reg_tot[r]),
+        "channels": mat_channels,
+    }
 
     # Knoten (offene Advert-Infos) + Signal-Statistik
     agg = station_stats(con, since)
