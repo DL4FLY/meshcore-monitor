@@ -672,20 +672,32 @@ def add_change(target: str = Form(""), note: str = Form(...),
 # ---------------- Kanalnamen im Betrieb ----------------
 
 @app.get("/channels", response_class=HTMLResponse)
-def channels_page(request: Request):
-    """Kanalnamen ergänzen/löschen ohne Service-Neustart."""
+def channels_page(request: Request, hours: int = 168):
+    """Kanalnamen ergänzen/löschen ohne Service-Neustart.
+
+    Die Konfig-Liste zeigt nur Kanäle mit Paketen im Zeitfenster
+    (Default 168 h = 7 Tage, wie Export/Dashboard; ?hours=24/720 für
+    24 h bzw. 30 Tage). Die MAC-Auflösung bleibt unberührt — alle
+    known-Namen bleiben Kandidaten.
+    """
     st = _init()
-    con = _db().con
+    db = _db()
+    con = db.con
     runtime = con.execute(
         """SELECT c.name, c.added_at, COUNT(p.id) n, MAX(p.ts) last_ts
            FROM channel_names c
            LEFT JOIN packets p ON p.channel_mac_name = c.name
            GROUP BY c.name ORDER BY c.added_at""").fetchall()
+    config_known = list(st["config_known"])
+    active = db.active_channel_names(time.time() - hours * 3600)
+    shown = [n for n in config_known if n in active]
     return templates.TemplateResponse(request, "channels.html", {
         "fmt_ts": _fmt_ts,
         "runtime": [dict(r, hash=f"0x{ch_mod.channel_hash(r['name']):02x}")
                     for r in runtime],
-        "config_names": list(st["config_known"]),
+        "config_names": shown,
+        "hidden_n": len(config_known) - len(shown),
+        "hours": hours,
         "private_n": len(st["static"]),
     })
 

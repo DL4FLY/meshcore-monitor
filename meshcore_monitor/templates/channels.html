@@ -45,10 +45,19 @@
 
 <div class="panel">
   <h2>Aus der Konfiguration (schreibgeschützt)</h2>
+  <p class="dim" style="margin:0 0 10px">Nur Kanäle mit Paketen im
+    Zeitfenster:
+    <a href="?hours=24">24 h</a> · <a href="?hours=168">7 Tage</a> ·
+    <a href="?hours=720">30 Tage</a> — aktuell {{ hours }} h.
+    Die Auflösung bleibt unberührt: alle Namen in <code>config.yaml</code>
+    bleiben Kandidaten (Änderungen dort erfordern einen Service-Neustart;
+    der Weg oben dafür nicht).</p>
   <p>{% for n in config_names %}<span class="dim" style="margin-right:10px">{{ n }}</span>{% endfor %}</p>
+  {% if hidden_n %}
+  <p class="dim">{{ hidden_n }} weitere bekannte Kanäle ohne Pakete im
+    Zeitfenster.</p>
+  {% endif %}
   <p class="dim">Zusätzlich: {{ private_n }} private Kanalkanäle (statische Keys) —
-    Namen werden bewusst nirgends angezeigt, ihre Pakete bleiben anonym.
-    Änderungen an <code>config.yaml</code> erfordern einen Service-Neustart;
-    der Weg oben dafür nicht.</p>
+    Namen werden bewusst nirgends angezeigt, ihre Pakete bleiben anonym.</p>
 </div>
 {% endblock %}

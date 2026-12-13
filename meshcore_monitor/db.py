@@ -244,6 +244,17 @@ class MonitorDB:
         self.commit()
         return cur.rowcount > 0
 
+    def active_channel_names(self, since: float) -> set[str]:
+        """MAC-aufgelöste Kanalnamen mit Paketen seit `since` (ts-Sekunden).
+
+        Anzeige-Filter für /channels: Konfig-Namen ohne Verkehr im
+        Zeitfenster werden ausgeblendet. Die MAC-Auflösung bleibt
+        unberührt — alle bekannten Namen bleiben Kandidaten.
+        """
+        return {r[0] for r in self.con.execute(
+            "SELECT DISTINCT channel_mac_name FROM packets"
+            " WHERE channel_mac_name IS NOT NULL AND ts > ?", (since,))}
+
     def resolve_node_name(self, path_hash_hex: str) -> str | None:
         """Löst einen Pfad-Hash (1–3 Byte Hex) über die Knotentabelle auf."""
         n = len(path_hash_hex)
