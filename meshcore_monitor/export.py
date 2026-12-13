@@ -66,7 +66,7 @@ def _exact_names(con, private_names=frozenset()) -> dict[int, str]:
     return out
 
 
-def _channel_groups(con, since, priv_set, exact, limit):
+def _channel_groups(con, since, priv_set, limit):
     """Kanal-Gruppen für ein Zeitfenster: PRO MAC-NAME eine Zeile
     (Kollisions-Auflösung). Private Namen bleiben anonym; anonyme
     Pakete auf einem benannten Hash werden als „0xNN (gemischt)"
@@ -94,8 +94,10 @@ def _channel_groups(con, since, priv_set, exact, limit):
         elif r["channel_hash"] in named:
             d["label"] = f"0x{r['channel_hash']:02x} (gemischt)"
         else:
-            d["label"] = exact.get(r["channel_hash"],
-                                   f"0x{r['channel_hash']:02x}")
+            # Anonyme Gruppen tragen NIE einen Namen — auch nicht den
+            # historisch dominanten (das erzeugte verwirrende Labels wie
+            # „#78 (unbek.)").
+            d["label"] = f"0x{r['channel_hash']:02x}"
         out.append(d)
     return out
 
@@ -169,7 +171,7 @@ def collect(db_path: str | Path, hours: int = 168, private_names=None) -> dict:
     # Kanal-Übersicht: PRO MAC-NAME getrennt (Kollisions-Auflösung —
     # Nutzer-Wunsch 12.12.); Details siehe _channel_groups().
     priv_set = frozenset(private_names or ())
-    data["channels"] = _channel_groups(con, since, priv_set, exact, 30)
+    data["channels"] = _channel_groups(con, since, priv_set, 30)
     tot_ch = sum(c["n"] for c in data["channels"]) or 1
     for c in data["channels"]:
         c["pct"] = round(100 * c["n"] / tot_ch, 1)
@@ -183,7 +185,7 @@ def collect(db_path: str | Path, hours: int = 168, private_names=None) -> dict:
                WHERE ts > ? AND valid=1 AND type_name IS NOT NULL
                GROUP BY type_name ORDER BY n DESC LIMIT 10""",
             (day,)).fetchall()],
-        "channels": _channel_groups(con, day, priv_set, exact, 10),
+        "channels": _channel_groups(con, day, priv_set, 10),
     }
 
     data["regions"] = [dict(r) for r in con.execute(

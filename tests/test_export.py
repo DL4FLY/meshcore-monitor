@@ -275,6 +275,27 @@ class TestChannelNameSplit(unittest.TestCase):
         # anonyme Zeile (1) + privatisierte Zeile (1) — beide „gemischt"
         self.assertEqual(sum(c["n"] for c in gemischt), 2)
 
+    def test_anonymous_never_inherits_name_label(self):
+        """Eine anonyme Gruppe darf nie den historisch dominanten
+        Kanalnamen tragen (sonst erscheint verwirrend „#78 (unbek.)")."""
+        with tempfile.TemporaryDirectory() as td:
+            p = str(Path(td) / "x.db")
+            db = MonitorDB(p)
+            now = time.time()
+            db.insert_packet({"ts": now - 10 * 86400, "raw": "00", "valid": 1,
+                              "channel_hash": 0x5A,
+                              "channel_mac_name": "#karlsruhe"})
+            db.insert_packet({"ts": now, "raw": "00", "valid": 1,
+                              "channel_hash": 0x5A, "channel_mac_name": None})
+            db.commit()
+            db.close()
+            data = collect(p, hours=1)
+        rows = [c for c in data["channels"] if c["channel_hash"] == 0x5A]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["label"], "0x5a")
+        self.assertIsNone(rows[0]["name"])
+        self.assertFalse(rows[0]["resolved"])
+
     def test_widget_data_aggregate_only(self):
         """Widget-Daten (Homepage-Einbettung): 24-h-Zähler + Kanalsplit,
         ebenfalls ohne private Namen / Rohfelder."""
