@@ -268,5 +268,47 @@ class TestIngestPipeline(unittest.TestCase):
         self.assertEqual(rows[0]["note"], "Antenne gewechselt")
 
 
+class TestCatalogCandidates(unittest.TestCase):
+    """features.catalog_path: Hashtag-Namen aus dem Community-Katalog
+    werden als MAC-Kandidaten genutzt (löst Nachbarregionen wie #rastatt
+    auf), ohne die kuratierten Anzeige-Listen zu fluten."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = MonitorDB(str(Path(self.tmp.name) / "t.db"))
+        cat = Path(self.tmp.name) / "cat.json"
+        cat.write_text(json.dumps({"channels": [
+            {"channel": "#katalogtest", "description": ""},  # Hashtag
+            {"channel": "NichtHashtag"},                     # ohne key ignoriert
+        ]}), encoding="utf-8")
+        cfg = make_cfg(str(Path(self.tmp.name) / "t.db"))
+        cfg["features"] = {"catalog_path": str(cat)}
+        self.ing = Ingest(cfg, self.db)
+
+    def tearDown(self):
+        self.db.close()
+        self.tmp.cleanup()
+
+    def test_catalog_name_is_mac_candidate_only(self):
+        h = channels.channel_hash("#katalogtest")
+        self.assertIn("#katalogtest",
+                      {n for n, _ in self.ing.key_candidates.get(h, [])})
+        # Anzeige-/JSON-Liste bleibt kuratiert (kein Katalog-Rauschen)
+        self.assertNotIn("#katalogtest", self.ing.hash_names.get(h, []))
+        self.assertNotIn("NichtHashtag",
+                         {n for c in self.ing.key_candidates.values()
+                          for n, _ in c})
+
+    def test_runtime_names_merge_with_catalog(self):
+        self.db.add_runtime_channel("#neuer-lokal")
+        self.ing.refresh_runtime_channels()
+        h1 = channels.channel_hash("#neuer-lokal")
+        h2 = channels.channel_hash("#katalogtest")
+        self.assertIn("#neuer-lokal",
+                      {n for n, _ in self.ing.key_candidates[h1]})
+        self.assertIn("#katalogtest",
+                      {n for n, _ in self.ing.key_candidates.get(h2, [])})
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

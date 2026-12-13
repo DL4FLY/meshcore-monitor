@@ -63,7 +63,7 @@ erfordern einen Neustart.)
 
 | Schlüssel | Default | Bedeutung |
 |---|---|---|
-| `catalog_path` | `seed/channels-unique.json` | Community-Kanal-Katalog (CC0): Kandidaten-Namen für unbekannte Hash-Bytes — das Dashboard zeigt Kandidaten, bis die MAC einen eindeutig auflöst |
+| `catalog_path` | `seed/channels-unique.json` | Community-Kanal-Katalog (CC0): Hashtag-Namen dienen als zusätzliche **MAC-Kandidaten** (löst Kanäle aus Nachbarregionen wie `#rastatt` auf, ohne die kuratierte Liste zu vergrößern) und als Kandidaten-Anzeige für unbekannte Hash-Bytes, bis die MAC einen eindeutig auflöst |
 
 ## `web` — Dashboard
 

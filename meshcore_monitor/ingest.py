@@ -93,11 +93,41 @@ class Ingest:
         self._static = static
         self._base_names = list(self.known_names)
         self._runtime_names: list[str] = []
-        self.key_candidates = ch.build_key_candidates(
-            self.known_names, pub_key, static)
-        for h, cands in self.key_candidates.items():
-            self.hash_names[h] = [n for n, _ in cands]
+        # Community-Katalog (features.catalog_path, CC0): Hashtag-Namen
+        # dienen als zusätzliche MAC-Kandidaten — so lösen sich Kanäle auf,
+        # die nicht kuratiert in channels.known stehen (z. B. Nachbar-
+        # regionen wie #rastatt). Die Anzeigelisten bleiben davon unberührt.
+        self._catalog_names: list[str] = []
+        cat_path = (cfg.get("features") or {}).get("catalog_path")
+        if cat_path and Path(cat_path).exists():
+            try:
+                cat = ch.load_catalog(cat_path)
+                self._catalog_names = sorted(
+                    {n for cands in cat.values() for n, _ in cands
+                     if n.startswith("#")})
+                log.info("Kanal-Katalog: %d Hashtag-Namen als MAC-Kandidaten",
+                         len(self._catalog_names))
+            except (OSError, ValueError):
+                log.warning("Kanal-Katalog nicht lesbar: %s", cat_path)
+        self._rebuild_candidates()
         self.refresh_runtime_channels()
+
+    def _rebuild_candidates(self) -> None:
+        """Baut key_candidates + hash_names neu auf.
+
+        key_candidates = kuratierte Namen + Runtime-Namen + Katalog
+        (für die MAC-Auflösung). hash_names (Anzeige/JSON) bleibt auf
+        kuratierte + Runtime-Namen beschränkt, damit der Katalog die
+        Listen nicht flutet."""
+        self.known_names = list(dict.fromkeys(
+            self._base_names + self._runtime_names))
+        label_set = set(self.known_names)
+        all_names = list(dict.fromkeys(
+            self.known_names + self._catalog_names))
+        self.key_candidates = ch.build_key_candidates(
+            all_names, self._pub_key, self._static)
+        self.hash_names = {h: [n for n, _ in cands if n in label_set]
+                           for h, cands in self.key_candidates.items()}
 
     def refresh_runtime_channels(self) -> int:
         """Nimmt im Betrieb (Web-UI /channels) ergänzte Kanalnamen auf —
@@ -111,11 +141,7 @@ class Ingest:
         if rt == self._runtime_names:
             return 0
         self._runtime_names = rt
-        self.known_names = list(dict.fromkeys(self._base_names + rt))
-        self.key_candidates = ch.build_key_candidates(
-            self.known_names, self._pub_key, self._static)
-        self.hash_names = {h: [n for n, _ in c]
-                           for h, c in self.key_candidates.items()}
+        self._rebuild_candidates()
         log.info("Kanalnamen (Betrieb) aktualisiert: %d Namen gesamt",
                  len(self.known_names))
         return 1
