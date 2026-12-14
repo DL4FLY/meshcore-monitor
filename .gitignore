@@ -34,4 +34,5 @@ tests/db_check.py
 # --- OS/Editoren ---
 .DS_Store
 .idea/
-.vscode/huegelmesh.txt
+.vscode/
+huegelmesh.txt
