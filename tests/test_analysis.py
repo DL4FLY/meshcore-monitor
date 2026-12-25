@@ -307,6 +307,7 @@ class TestChannelDaily(unittest.TestCase):
         self.assertEqual(d["data"][-6], 1)       # vor 5 Tagen
         self.assertEqual(d["data"][-9], 2)       # vor 8 Tagen
         self.assertEqual(d["total"], 8)
+        self.assertEqual(d["avg"], 0.6)          # 8 Pakete / 14 Tage
         self.assertEqual(d["last7"], 6)
         self.assertEqual(d["prev7"], 2)
         self.assertEqual(d["trend_pct"], 200.0)

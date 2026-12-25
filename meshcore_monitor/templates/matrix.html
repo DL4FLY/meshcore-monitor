@@ -64,12 +64,11 @@
   <h2>Pakete pro Tag (letzte {{ daily.days }} Tage)</h2>
   <canvas id="daily" height="80"></canvas>
   <p class="dim" style="margin:8px 0 0">
+    Summe der letzten {{ daily.days }} Tage: {{ daily.total }} Pakete (Ø {{ daily.avg }}/Tag)
     {% if daily.trend_pct is not none %}
-      Letzte 7 Tage: {{ daily.last7 }} Pakete · Vorherige 7 Tage: {{ daily.prev7 }} ·
+      · Letzte 7 Tage: {{ daily.last7 }} · Vorherige 7 Tage: {{ daily.prev7 }} ·
       {% if daily.trend_pct > 0 %}▲ +{{ '%.1f'|format(daily.trend_pct) }} %{% elif daily.trend_pct < 0 %}▼ {{ '%.1f'|format(daily.trend_pct) }} %{% else %}± 0,0 %{% endif %}
       gegenüber der Vorwoche
-    {% else %}
-      Summe der letzten {{ daily.days }} Tage: {{ daily.total }} Pakete
     {% endif %}
     <span style="margin-left:8px">(unabhängig vom oben gewählten Zeitraum)</span>
   </p>
@@ -295,8 +294,13 @@ new Chart(document.getElementById('daily'), {
   data: { labels: {{ daily.labels | tojson }},
           datasets: [{ label: 'Pakete/Tag', data: {{ daily.data | tojson }},
                       borderColor: '#66bb6a', backgroundColor: 'rgba(102,187,106,.18)',
-                      fill: true, tension: .25, pointRadius: 3 }] },
-  options: { plugins: { legend: { display: false } },
+                      fill: true, tension: .25, pointRadius: 3 },
+                     { label: 'Ø {{ daily.avg }}/Tag',
+                       data: Array({{ daily.data | length }}).fill({{ daily.avg }}),
+                       borderColor: '#ffb74d', borderDash: [6, 4],
+                       pointRadius: 0, fill: false }] },
+  options: { plugins: { legend: { display: true,
+                    labels: { color: '#8494a7', boxWidth: 14 } } },
              scales: { x: { ticks: { color: '#8494a7' } },
                        y: { beginAtZero: true, ticks: { color: '#8494a7' },
                             grid: { color: '#222b35' } } } }

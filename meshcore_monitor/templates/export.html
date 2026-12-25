@@ -170,15 +170,24 @@ function barChart(id, labels, data, color, xTitle) {
                 y: { ticks: { color: '#59636e' }, grid: { color: '#eaeef2' } } } }
   });
 }
-function lineChart(id, labels, data, color, yTitle) {
+function lineChart(id, labels, data, color, yTitle, avg) {
   const el = document.getElementById(id);
   if (!el) return;
+  const datasets = [{ label: 'Pakete/Tag', data, borderColor: color,
+      backgroundColor: 'rgba(26,127,55,.14)', fill: true, tension: .25,
+      pointRadius: 3 }];
+  if (avg !== null && avg !== undefined) {
+    datasets.push({ label: `Ø ${avg}/Tag`,
+      data: labels.map(() => avg),
+      borderColor: '#bf8700', borderDash: [6, 4],
+      pointRadius: 0, fill: false });
+  }
   charts[id] = new Chart(el, {
     type: 'line',
-    data: { labels, datasets: [{ data, borderColor: color,
-      backgroundColor: 'rgba(26,127,55,.14)', fill: true, tension: .25,
-      pointRadius: 3 }] },
-    options: { plugins: { legend: { display: false } },
+    data: { labels, datasets },
+    options: { plugins: { legend: {
+        display: avg !== null && avg !== undefined,
+        labels: { boxWidth: 14 } } },
       scales: { x: { ticks: { color: '#59636e' }, grid: { display: false } },
                 y: { beginAtZero: true, title: { display: !!yTitle, text: yTitle, color: '#59636e' },
                      ticks: { color: '#59636e' }, grid: { color: '#eaeef2' } } } }
@@ -186,7 +195,7 @@ function lineChart(id, labels, data, color, yTitle) {
 }
 function dailyTrendText(d) {
   if (!d) return '';
-  let s = `Summe der letzten ${d.days} Tage: ${d.total ?? 0} Pakete`;
+  let s = `Summe der letzten ${d.days} Tage: ${d.total ?? 0} Pakete (Ø ${d.avg ?? '–'}/Tag)`;
   if (d.trend_pct !== null && d.trend_pct !== undefined) {
     const arrow = d.trend_pct > 0 ? '▲ +' : d.trend_pct < 0 ? '▼ ' : '■ ';
     s += ` · Letzte 7 Tage: ${d.last7} · Vorherige 7 Tage: ${d.prev7}`
@@ -420,7 +429,8 @@ function viewChannel(key) {
       Pakete ohne MAC-Treffer auf diesem Hash.</div></div>` : ''}
   ${dl ? deliveryPanels(dl) : ''}`;
   if (row.daily) {
-    lineChart('c-daily', row.daily.labels, row.daily.data, '#1a7f37', 'Pakete/Tag');
+    lineChart('c-daily', row.daily.labels, row.daily.data, '#1a7f37',
+              'Pakete/Tag', row.daily.avg);
   }
 }
 

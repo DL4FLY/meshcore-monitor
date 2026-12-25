@@ -396,6 +396,7 @@ class TestChannelNameSplit(unittest.TestCase):
             self.assertEqual(len(d["labels"]), 14)
             self.assertEqual(len(d["data"]), 14)
             self.assertEqual(d["total"], 7)
+            self.assertEqual(d["avg"], 0.5)      # 7 Pakete / 14 Tage
             self.assertEqual(d["last7"], 6)
             self.assertEqual(d["prev7"], 1)
         self.assertEqual(ch["daily"]["data"], mat["daily"]["data"])

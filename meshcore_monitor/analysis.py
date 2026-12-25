@@ -263,8 +263,10 @@ def channel_daily(con, where: str | None = None, args=None,
     q += " GROUP BY d"
     counts = {r["d"]: r["n"] for r in con.execute(q, params)}
     data = [int(counts.get(k, 0)) for k in day_keys]
+    total = sum(data)
     out = {"labels": labels, "data": data, "days": days,
-           "total": sum(data)}
+           "total": total,
+           "avg": round(total / days, 1) if days else 0}
     if days >= 14:
         last7 = sum(data[-7:])
         prev7 = sum(data[-14:-7])
