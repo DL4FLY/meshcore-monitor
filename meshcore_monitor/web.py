@@ -219,14 +219,8 @@ def dashboard(request: Request, hours: int = 168):
 
 
 def _parse_chash(v: str | None) -> int | None:
-    """Kanal-Hash-Filter: Dezimal ('90') oder Hex ('5a', '0x5a')."""
-    if not v:
-        return None
-    v = v.strip()
-    try:
-        return int(v, 16) if not v.isdigit() else int(v, 10)
-    except ValueError:
-        return None
+    """Kanal-Hash-Filter (Hex: '62' oder '0x62'; Templates nutzen %02x)."""
+    return ch_mod.parse_channel_hash(v)
 
 
 def _hash_resolvers(con):

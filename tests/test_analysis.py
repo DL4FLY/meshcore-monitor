@@ -9,6 +9,7 @@ from pathlib import Path
 from meshcore_monitor.analysis import (channel_group_label, channel_stats,
                                        node_variant_maps, origin_stats,
                                        path_delivery_stats, path_label)
+from meshcore_monitor.channels import parse_channel_hash
 from meshcore_monitor.db import MonitorDB
 
 
@@ -265,6 +266,26 @@ class TestChannelStats(unittest.TestCase):
         self.assertEqual(out[1]["msgs"], 2)
         db.close()
         tmp.cleanup()
+
+
+class TestParseChannelHash(unittest.TestCase):
+    """Link-Hashes sind immer Hex (%02x) — auch wenn sie nur aus Ziffern
+    bestehen ('62' = 0x62 #wetter, '81' = 0x81 #wardriving)."""
+
+    def test_digit_only_hex_is_hex(self):
+        self.assertEqual(parse_channel_hash("62"), 0x62)
+        self.assertEqual(parse_channel_hash("81"), 0x81)
+        self.assertEqual(parse_channel_hash("11"), 0x11)
+        self.assertEqual(parse_channel_hash("04"), 0x04)
+
+    def test_hex_variants_and_invalid(self):
+        self.assertEqual(parse_channel_hash("5a"), 0x5A)
+        self.assertEqual(parse_channel_hash("0x5A"), 0x5A)
+        self.assertEqual(parse_channel_hash(" 0X62 "), 0x62)
+        self.assertIsNone(parse_channel_hash(None))
+        self.assertIsNone(parse_channel_hash(""))
+        self.assertIsNone(parse_channel_hash("zz"))
+        self.assertIsNone(parse_channel_hash("1ff"))
 
 
 if __name__ == "__main__":

@@ -116,6 +116,10 @@ function topPlusOther(labels, data, k = 8) {
 function matrixRow(key) {
   return DATA.matrix.channels.find(c => c.key === key);
 }
+function channelKeyFor(c) {
+  // Matrix-/Detail-Key: "NN|name" (Hex-Hash | MAC-Name; anonym → leer)
+  return `${Number(c.channel_hash).toString(16).padStart(2, '0')}|${c.name || ''}`;
+}
 function channelRegions(key) {
   const row = matrixRow(key);
   if (!row) return [];
@@ -187,7 +191,7 @@ function viewOverview() {
       <table><tr><th>Kanal</th><th class="num">%</th><th class="num">Pakete</th>
         <th class="num">Meldungen</th><th class="num">Hops Ø</th></tr>
       ${DATA.channels.map(c => `<tr>
-        <td><a href="#ch/${c.channel_hash}">${esc(c.label)}${c.resolved ? '' : ' <span class="dim">(unbek.)</span>'}</a></td>
+        <td><a href="#ch/${encodeURIComponent(channelKeyFor(c))}">${esc(c.label)}${c.resolved ? '' : ' <span class="dim">(unbek.)</span>'}</a></td>
         <td class="num">${(100 * c.n / chTot).toFixed(1)}</td><td class="num">${c.n}</td>
         <td class="num">${c.msgs}</td><td class="num">${fmt(c.avg_hops)}</td></tr>`).join('')}
       </table></div>
@@ -330,14 +334,33 @@ function deliveryPanels(dl) {
 }
 
 function viewChannel(key) {
-  // key = "5a|#test-bw" (Hash|MAC-Name) — anonyme Zeilen: "af|"
+  // key = "5a|#test-bw" (Hex-Hash|MAC-Name) — anonyme Zeilen: "af|"
+  // Alte Links mit dezimalem Hash (#ch/98) werden auf den Composite-Key
+  // abgebildet.
+  let hNum, nm, row, chanKey = key;
   const bar = key.indexOf('|');
-  const hNum = parseInt(key.slice(0, bar), 16);
-  const nm = key.slice(bar + 1);
-  const row = matrixRow(key);
-  if (!row) { location.hash = '#matrix'; return; }
+  if (bar >= 0) {
+    hNum = parseInt(key.slice(0, bar), 16);
+    nm = key.slice(bar + 1);
+    row = matrixRow(key);
+  } else {
+    hNum = Number(key);
+    const c0 = DATA.channels.find(x => x.channel_hash === hNum);
+    if (!c0 || !Number.isInteger(hNum)) { location.hash = '#matrix'; return; }
+    nm = c0.name || '';
+    chanKey = channelKeyFor(c0);
+    row = matrixRow(chanKey);
+  }
+  if (!row) {
+    // Kanal vorhanden (DATA.channels), aber nicht unter Matrix-Top-15
+    const c = DATA.channels.find(x => x.channel_hash === hNum
+                                 && (x.name || '') === nm);
+    if (!c) { location.hash = '#matrix'; return; }
+    row = { key: chanKey, label: c.label, resolved: c.resolved,
+            delivery: null, cells: {}, tot: 0 };
+  }
   const stat = channelStat(hNum, nm);
-  const regs = channelRegions(key);
+  const regs = channelRegions(chanKey);
   const tot = regs.reduce((s, r) => s + r.n, 0) || 1;
   const dl = row.delivery || null;
   const split = DATA.channels.filter(c => c.channel_hash === hNum);

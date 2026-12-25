@@ -52,6 +52,27 @@ def channel_hash(name: str) -> int:
     return channel_hash_from_key16(hashtag_key16(name))
 
 
+def parse_channel_hash(value: str | None) -> int | None:
+    """Kanal-Hash-Filter: Hex ('62', '0x62') → Integer.
+
+    Alle Templates/Links erzeugen `%02x` (Hex). Reine-Ziffern-Hashes
+    wie 0x62 (#wetter) oder 0x81 (#wardriving) dürfen deshalb NICHT
+    als Dezimalzahl gelesen werden — sonst landet man auf einem ganz
+    anderen Hash (bzw. 0 Treffern)."""
+    if value is None:
+        return None
+    v = str(value).strip().lower()
+    if not v:
+        return None
+    if v.startswith("0x"):
+        v = v[2:]
+    try:
+        n = int(v, 16)
+    except ValueError:
+        return None
+    return n if 0 <= n <= 255 else None
+
+
 def verify_channel_mac(key16: bytes, mac: bytes, ciphertext: bytes) -> bool:
     """MAC-Verifikation: HMAC-SHA256(key16, ct)[:2] == mac."""
     return hmac.new(key16, ciphertext, hashlib.sha256).digest()[:2] == mac
