@@ -4,11 +4,13 @@ sonst erscheint er in der Herkunft-Liste mehrfach mit geteilten Zahlen."""
 import tempfile
 import time
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 
-from meshcore_monitor.analysis import (channel_group_label, channel_stats,
-                                       node_variant_maps, origin_stats,
-                                       path_delivery_stats, path_label)
+from meshcore_monitor.analysis import (channel_daily, channel_group_label,
+                                       channel_stats, node_variant_maps,
+                                       origin_stats, path_delivery_stats,
+                                       path_label)
 from meshcore_monitor.channels import parse_channel_hash
 from meshcore_monitor.db import MonitorDB
 
@@ -264,6 +266,55 @@ class TestChannelStats(unittest.TestCase):
         self.assertEqual(out[0]["n"], 3)
         self.assertEqual(out[0]["msgs"], 1)
         self.assertEqual(out[1]["msgs"], 2)
+        db.close()
+        tmp.cleanup()
+
+
+class TestChannelDaily(unittest.TestCase):
+    """Pakete-pro-Tag-Zeitreihe (14 Tage): lückenlos, filterbar, Trend
+    letzte 7 Tage vs. Vorwoche."""
+
+    def test_14_day_series_filter_zero_fill_and_trend(self):
+        tmp = tempfile.TemporaryDirectory()
+        db = MonitorDB(str(Path(tmp.name) / "d.db"))
+        today = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0)
+
+        def pk(days_ago, ch, nm, valid=1):
+            ts = (today - timedelta(days=days_ago)).timestamp()
+            db.insert_packet({"ts": ts, "raw": "00", "valid": valid,
+                              "channel_hash": ch, "channel_mac_name": nm,
+                              "pkey_hash": f"{nm}-{days_ago}-{ch}"})
+
+        for _ in range(2):
+            pk(0, 0x0A, "#a")
+        for _ in range(3):
+            pk(1, 0x0A, "#a")
+        pk(5, 0x0A, "#a")
+        for _ in range(2):
+            pk(8, 0x0A, "#a")          # Vorwoche
+        pk(15, 0x0A, "#a")             # außerhalb 14 Tage
+        pk(0, 0x0A, "#a", valid=0)     # invalid → raus
+        pk(0, 0x0B, "#b")              # anderer Kanal → raus
+        db.commit()
+
+        d = channel_daily(db.con, "channel_hash = ? AND channel_mac_name = ?",
+                          [0x0A, "#a"], days=14)
+        self.assertEqual(d["days"], 14)
+        self.assertEqual(len(d["labels"]), 14)
+        self.assertEqual(len(d["data"]), 14)
+        self.assertEqual(d["data"][-1], 2)       # heute
+        self.assertEqual(d["data"][-2], 3)       # gestern
+        self.assertEqual(d["data"][-6], 1)       # vor 5 Tagen
+        self.assertEqual(d["data"][-9], 2)       # vor 8 Tagen
+        self.assertEqual(d["total"], 8)
+        self.assertEqual(d["last7"], 6)
+        self.assertEqual(d["prev7"], 2)
+        self.assertEqual(d["trend_pct"], 200.0)
+        # andere Gruppe liefert eigene Serie
+        b = channel_daily(db.con, "channel_hash = ? AND channel_mac_name = ?",
+                          [0x0B, "#b"], days=14)
+        self.assertEqual(b["total"], 1)
+        self.assertIsNone(b["trend_pct"])
         db.close()
         tmp.cleanup()
 

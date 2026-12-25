@@ -372,6 +372,37 @@ class TestChannelNameSplit(unittest.TestCase):
         self.assertEqual(data24["channels"][0]["label"], "#kurz")
         self.assertEqual(data24["widget"]["channels"][0]["label"], "#kurz")
 
+    def test_channel_daily_trend_14_days(self):
+        """Kanalweise 14-Tage-Zeitreihe (Aggregat) in data.channels und
+        data.matrix.channels — gleiche Tageswerte, lückenlos."""
+        with tempfile.TemporaryDirectory() as td:
+            p = str(Path(td) / "trend.db")
+            db = MonitorDB(p)
+            now = time.time()
+            for days_ago, n in ((0, 2), (1, 4), (8, 1)):
+                for i in range(n):
+                    db.insert_packet({
+                        "ts": now - days_ago * 86400, "raw": "00",
+                        "valid": 1, "channel_hash": 0x62,
+                        "channel_mac_name": "#wetter", "region": "de-bw",
+                        "pkey_hash": f"W{days_ago}-{i}"})
+            db.commit()
+            data = collect(p, hours=168)
+        ch = next(c for c in data["channels"] if c["label"] == "#wetter")
+        mat = next(c for c in data["matrix"]["channels"]
+                   if c["label"] == "#wetter")
+        for d in (ch["daily"], mat["daily"]):
+            self.assertEqual(d["days"], 14)
+            self.assertEqual(len(d["labels"]), 14)
+            self.assertEqual(len(d["data"]), 14)
+            self.assertEqual(d["total"], 7)
+            self.assertEqual(d["last7"], 6)
+            self.assertEqual(d["prev7"], 1)
+        self.assertEqual(ch["daily"]["data"], mat["daily"]["data"])
+        # Widget bleibt schlank (keine 14-Tage-Reihen)
+        self.assertTrue(all("daily" not in c
+                            for c in data["widget"]["channels"]))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

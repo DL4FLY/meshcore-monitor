@@ -6,6 +6,7 @@ auch ohne FastAPI/Jinja2-Laufzeitumgebung nutzbar ist.
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta
 
 
 def station_stats(con, since: float) -> dict:
@@ -232,6 +233,45 @@ def channel_stats(con, since: float, limit: int = 30) -> list[dict]:
                     COALESCE(channel_mac_name, '') ASC
            LIMIT ?""", (since, limit)).fetchall()
     return [dict(r) for r in rows]
+
+
+def channel_daily(con, where: str | None = None, args=None,
+                  days: int = 14) -> dict:
+    """Pakete pro Kalendertag für eine Kanal-/Regionsgruppe (lückenlos).
+
+    Unabhängig vom Auswertungs-Zeitfenster der Seite: liefert die letzten
+    `days` Tage inkl. Tagen ohne Verkehr (0), damit der Traffic-Trend
+    (zu-/abnehmend) auf einen Blick sichtbar ist. Zusätzlich Vergleich
+    letzte 7 Tage vs. vorherige 7 Tage."""
+    now = datetime.now()
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    start = today - timedelta(days=days - 1)
+    day_keys: list[str] = []
+    labels: list[str] = []
+    for i in range(days):
+        d = start + timedelta(days=i)
+        day_keys.append(d.strftime("%Y-%m-%d"))
+        labels.append(d.strftime("%d.%m."))
+    q = """SELECT strftime('%Y-%m-%d', ts, 'unixepoch', 'localtime') d,
+                  COUNT(*) n
+           FROM packets
+           WHERE valid=1 AND ts >= ?"""
+    params: list = [start.timestamp()]
+    if where:
+        q += f" AND {where}"
+        params += list(args or [])
+    q += " GROUP BY d"
+    counts = {r["d"]: r["n"] for r in con.execute(q, params)}
+    data = [int(counts.get(k, 0)) for k in day_keys]
+    out = {"labels": labels, "data": data, "days": days,
+           "total": sum(data)}
+    if days >= 14:
+        last7 = sum(data[-7:])
+        prev7 = sum(data[-14:-7])
+        out.update(last7=last7, prev7=prev7,
+                   trend_pct=(round(100 * (last7 - prev7) / prev7, 1)
+                              if prev7 else None))
+    return out
 
 
 def path_label(path, maps) -> str:

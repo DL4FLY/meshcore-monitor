@@ -21,7 +21,7 @@ from fastapi.templating import Jinja2Templates
 from . import channels as ch_mod
 from . import enrich
 from .advert import NODE_TYPE_NAMES
-from .analysis import (channel_group_label, channel_stats,
+from .analysis import (channel_group_label, channel_stats, channel_daily,
                        node_variant_maps, origin_stats,
                        packet_snr_values as pk_values, path_delivery_stats,
                        path_label, snr_histogram as _snr_histogram,
@@ -498,6 +498,8 @@ def matrix(request: Request, hours: int = 168, ch: str | None = None,
         # Pfad-Analyse: Herkunft (path[0]) + alle leitenden Repeater +
         # häufigste Ketten (für Kanal- UND Region-Drill-down identisch)
         delivery = path_delivery_stats(con, since, where=where, args=args)
+        daily = (channel_daily(con, where=where, args=args, days=14)
+                 if mode == "channel" else None)
         maps = node_variant_maps(con)
         stats = con.execute(
             f"""SELECT COUNT(*) n, COUNT(DISTINCT pkey_hash) msgs,
@@ -518,6 +520,7 @@ def matrix(request: Request, hours: int = 168, ch: str | None = None,
             "hops_labels": [str(r["h"]) for r in hops],
             "hops_data": [r["n"] for r in hops],
             "delivery": delivery,
+            "daily": daily,
             "samples": [dict(r, upstream_name=_resolve(r["upstream"], names_map),
                              path_lbl=path_label(r["path"], maps),
                              chan=(r["channel_mac_name"]

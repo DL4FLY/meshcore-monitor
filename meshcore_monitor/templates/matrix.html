@@ -59,6 +59,23 @@
   <div class="card"><div class="v">{{ stats['hops'] if stats['hops'] is not none else '–' }}</div><div class="l">Hops Ø</div></div>
 </div>
 
+{% if daily %}
+<div class="panel">
+  <h2>Pakete pro Tag (letzte {{ daily.days }} Tage)</h2>
+  <canvas id="daily" height="80"></canvas>
+  <p class="dim" style="margin:8px 0 0">
+    {% if daily.trend_pct is not none %}
+      Letzte 7 Tage: {{ daily.last7 }} Pakete · Vorherige 7 Tage: {{ daily.prev7 }} ·
+      {% if daily.trend_pct > 0 %}▲ +{{ '%.1f'|format(daily.trend_pct) }} %{% elif daily.trend_pct < 0 %}▼ {{ '%.1f'|format(daily.trend_pct) }} %{% else %}± 0,0 %{% endif %}
+      gegenüber der Vorwoche
+    {% else %}
+      Summe der letzten {{ daily.days }} Tage: {{ daily.total }} Pakete
+    {% endif %}
+    <span style="margin-left:8px">(unabhängig vom oben gewählten Zeitraum)</span>
+  </p>
+</div>
+{% endif %}
+
 <div class="grid2">
   <div class="panel" style="overflow-x:auto">
     <h2>{{ group_header }} (klickbar)</h2>
@@ -272,6 +289,19 @@ new Chart(document.getElementById('hops'), {
                             ticks: { color: '#8494a7' } },
                        y: { ticks: { color: '#8494a7' }, grid: { color: '#222b35' } } } }
 });
+{% if mode == 'channel' and daily %}
+new Chart(document.getElementById('daily'), {
+  type: 'line',
+  data: { labels: {{ daily.labels | tojson }},
+          datasets: [{ label: 'Pakete/Tag', data: {{ daily.data | tojson }},
+                      borderColor: '#66bb6a', backgroundColor: 'rgba(102,187,106,.18)',
+                      fill: true, tension: .25, pointRadius: 3 }] },
+  options: { plugins: { legend: { display: false } },
+             scales: { x: { ticks: { color: '#8494a7' } },
+                       y: { beginAtZero: true, ticks: { color: '#8494a7' },
+                            grid: { color: '#222b35' } } } }
+});
+{% endif %}
 </script>
 {% endif %}
 {% endblock %}

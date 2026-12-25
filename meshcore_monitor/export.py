@@ -34,8 +34,9 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from .analysis import (channel_stats, origin_stats, packet_snr_values,
-                       path_delivery_stats, snr_histogram, station_stats)
+from .analysis import (channel_daily, channel_stats, origin_stats,
+                       packet_snr_values, path_delivery_stats, snr_histogram,
+                       station_stats)
 from .db import MonitorDB
 from .ingest import load_config
 
@@ -163,6 +164,12 @@ def collect(db_path: str | Path, hours: int = 168, private_names=None) -> dict:
     tot_ch = sum(c["n"] for c in data["channels"]) or 1
     for c in data["channels"]:
         c["pct"] = round(100 * c["n"] / tot_ch, 1)
+        nm = c.get("name")
+        if nm:
+            w, a = "channel_hash = ? AND channel_mac_name = ?", [c["channel_hash"], nm]
+        else:
+            w, a = "channel_hash = ?", [c["channel_hash"]]
+        c["daily"] = channel_daily(con, where=w, args=a, days=14)
 
     # Kompakt-Widget (Einbettung auf Homepages): 24-h-Paketezähler +
     # Donut-Daten Paketarten/Kanäle im GLEICHEN Fenster wie der Snapshot
@@ -234,6 +241,7 @@ def collect(db_path: str | Path, hours: int = 168, private_names=None) -> dict:
                 e["last"] = datetime.fromtimestamp(
                     e["last"]).strftime("%d.%m. %H:%M")
         c["delivery"] = dl
+        c["daily"] = channel_daily(con, where=where, args=args, days=14)
         mat_channels.append(c)
 
     data["matrix"] = {
