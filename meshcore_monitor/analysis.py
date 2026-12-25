@@ -208,6 +208,32 @@ def channel_group_label(chash: int | None, name: str | None,
     return f"0x{chash:02x}"
 
 
+def channel_stats(con, since: float, limit: int = 30) -> list[dict]:
+    """Einheitliche Kanal-Aggregation für Web-UI, Export und Widget.
+
+    Basis sind ausschließlich validierte Pakete im Zeitfenster (`ts > since`),
+    gruppiert pro MAC-aufgelöstem Kanalnamen (Kollisions-Hashes bleiben
+    getrennt). Sortierung nach Paketzahl absteigend mit deterministischem
+    Tie-Break — damit nennen Dashboard, Auswertung, öffentliche Übersicht
+    und Widget im selben Fenster denselben Spitzenreiter."""
+    rows = con.execute(
+        """SELECT channel_hash, channel_mac_name,
+                  COUNT(*) n,
+                  COUNT(DISTINCT pkey_hash) msgs,
+                  MIN(hash_count) min_hops,
+                  ROUND(AVG(hash_count),1) avg_hops,
+                  MAX(hash_count) max_hops,
+                  ROUND(AVG(snr),1) avg_snr,
+                  MAX(ts) last_ts
+           FROM packets
+           WHERE ts > ? AND valid=1 AND channel_hash IS NOT NULL
+           GROUP BY channel_hash, channel_mac_name
+           ORDER BY n DESC, channel_hash ASC,
+                    COALESCE(channel_mac_name, '') ASC
+           LIMIT ?""", (since, limit)).fetchall()
+    return [dict(r) for r in rows]
+
+
 def path_label(path, maps) -> str:
     """Pfad (JSON-String oder Liste) → 'Name A → Name B → …'.
 

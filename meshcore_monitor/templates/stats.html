@@ -45,7 +45,7 @@
 </div>
 
 <div class="panel" style="overflow-x:auto">
-  <h2>Kanäle (✓ = per MAC eindeutig aufgelöst)</h2>
+  <h2>Kanäle ({{ hours }} h; ✓ = per MAC eindeutig aufgelöst)</h2>
   {% set ctot = channels | sum(attribute='n') %}
   <table>
     <tr><th>Kanal</th><th class="num">Anteil</th><th class="num">Pakete</th>

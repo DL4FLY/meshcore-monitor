@@ -8,6 +8,7 @@ import json
 import tempfile
 import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 from meshcore_monitor.db import MonitorDB
@@ -33,9 +34,10 @@ class TestExportWhitelist(unittest.TestCase):
             "database": {"path": db_path},
             "features": {},
         }, self.db)
+        self.now_iso = datetime.now(timezone.utc).isoformat()
         for v in VECTORS["packets"]:
             self.ing.process_packet({
-                "timestamp": "2026-12-11T16:00:00+00:00", "raw": v["raw"],
+                "timestamp": self.now_iso, "raw": v["raw"],
                 "SNR": v.get("oh_snr"), "RSSI": v.get("oh_rssi"),
                 "hash": "EXP" + str(v["oh_type"])})
         self.db.commit()   # Batch-Commit sonst erst ab 50 Paketen — collect()
@@ -325,8 +327,8 @@ class TestChannelNameSplit(unittest.TestCase):
         self.assertFalse(rows[0]["resolved"])
 
     def test_widget_data_aggregate_only(self):
-        """Widget-Daten (Homepage-Einbettung): 24-h-Zähler + Kanalsplit,
-        ebenfalls ohne private Namen / Rohfelder."""
+        """Widget-Daten (Homepage-Einbettung): 24-h-Zähler + Donut-Aggregate
+        im Snapshot-Fenster, ebenfalls ohne private Namen / Rohfelder."""
         self.db.insert_packet({
             "ts": time.time(), "raw": "00", "valid": 1,
             "channel_hash": 0x5A, "channel_mac_name": "Pinguinkolonie"})
@@ -340,6 +342,35 @@ class TestChannelNameSplit(unittest.TestCase):
         self.assertNotIn("Pinguinkolonie", json.dumps(w))
         for c in w["channels"]:
             self.assertNotIn("channel_mac_name", c)
+
+    def test_widget_channels_use_snapshot_window(self):
+        """Homepage-Widget muss im selben Zeitfenster wie die öffentliche
+        Übersicht/Auswertung rechnen — sonst nennt es einen anderen
+        Spitzenkanal (z. B. 24-h-Spitzenreiter statt 168-h-Spitzenreiter)."""
+        with tempfile.TemporaryDirectory() as td:
+            p = str(Path(td) / "w.db")
+            db = MonitorDB(p)
+            now = time.time()
+            # #kurz dominiert die letzten 24 h, #lang das 168-h-Fenster
+            for _ in range(5):
+                db.insert_packet({
+                    "ts": now - 3600, "raw": "00", "valid": 1,
+                    "channel_hash": 0x11, "channel_mac_name": "#kurz",
+                    "pkey_hash": f"K{_}"})
+            for _ in range(8):
+                db.insert_packet({
+                    "ts": now - 3 * 86400, "raw": "00", "valid": 1,
+                    "channel_hash": 0x22, "channel_mac_name": "#lang",
+                    "pkey_hash": f"L{_}"})
+            db.commit()
+            db.close()
+            data = collect(p, hours=168)
+            data24 = collect(p, hours=24)
+        self.assertEqual(data["channels"][0]["label"], "#lang")
+        self.assertEqual(data["widget"]["channels"][0]["label"], "#lang")
+        # anderes Fenster: beide Listen wechseln gemeinsam zu #kurz
+        self.assertEqual(data24["channels"][0]["label"], "#kurz")
+        self.assertEqual(data24["widget"]["channels"][0]["label"], "#kurz")
 
 
 if __name__ == "__main__":

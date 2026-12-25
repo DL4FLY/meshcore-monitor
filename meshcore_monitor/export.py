@@ -34,8 +34,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from .analysis import (origin_stats, packet_snr_values, path_delivery_stats,
-                       snr_histogram, station_stats)
+from .analysis import (channel_stats, origin_stats, packet_snr_values,
+                       path_delivery_stats, snr_histogram, station_stats)
 from .db import MonitorDB
 from .ingest import load_config
 
@@ -67,26 +67,20 @@ def _exact_names(con, private_names=frozenset()) -> dict[int, str]:
 
 
 def _channel_groups(con, since, priv_set, limit):
-    """Kanal-Gruppen für ein Zeitfenster: PRO MAC-NAME eine Zeile
-    (Kollisions-Auflösung). Private Namen bleiben anonym; anonyme
-    Pakete auf einem benannten Hash werden als „0xNN (gemischt)"
+    """Kanal-Gruppen für ein Zeitfenster: dieselbe Aggregation wie die
+    lokalen Seiten (`analysis.channel_stats`: validierte Pakete, pro
+    MAC-Name, deterministische Sortierung). Private Namen bleiben anonym;
+    anonyme Pakete auf einem benannten Hash werden als „0xNN (gemischt)"
     ausgewiesen. Roh-Namen tauchen bewusst nirgends auf."""
-    rows = con.execute(
-            """SELECT channel_hash, channel_mac_name, COUNT(*) n,
-                      COUNT(DISTINCT pkey_hash) msgs,
-                      ROUND(AVG(hash_count),1) avg_hops, ROUND(AVG(snr),1) avg_snr
-               FROM packets WHERE ts > ? AND valid=1 AND channel_hash IS NOT NULL
-               GROUP BY channel_hash, channel_mac_name
-               ORDER BY n DESC LIMIT ?""",
-            (since, limit)).fetchall()
+    rows = channel_stats(con, since, limit=limit)
     named = {r["channel_hash"] for r in rows
              if r["channel_mac_name"] and r["channel_mac_name"] not in priv_set}
     out = []
     for r in rows:
-        d = dict(r)
+        d = {k: r[k] for k in ("channel_hash", "n", "msgs",
+                               "avg_hops", "avg_snr")}
         nm = r["channel_mac_name"]
         nm = nm if (nm and nm not in priv_set) else None
-        d.pop("channel_mac_name", None)   # Rohname darf nie exportiert werden
         d["name"] = nm
         d["resolved"] = bool(nm)
         if nm:
@@ -170,16 +164,15 @@ def collect(db_path: str | Path, hours: int = 168, private_names=None) -> dict:
     for c in data["channels"]:
         c["pct"] = round(100 * c["n"] / tot_ch, 1)
 
-    # Kompakt-Widget (Einbettung auf Homepages): 24-h-Zähler +
-    # Donut-Daten Paketarten/Kanäle — reine Aggregate.
+    # Kompakt-Widget (Einbettung auf Homepages): 24-h-Paketezähler +
+    # Donut-Daten Paketarten/Kanäle im GLEICHEN Fenster wie der Snapshot
+    # (data["types"]/data["channels"]) — damit die Homepage nicht einen
+    # anderen Spitzenkanal nennt als die öffentliche Auswertung.
     data["widget"] = {
         "packets_24h": data["totals"]["packets_24h"],
-        "types": [dict(r) for r in con.execute(
-            """SELECT type_name, COUNT(*) n FROM packets
-               WHERE ts > ? AND valid=1 AND type_name IS NOT NULL
-               GROUP BY type_name ORDER BY n DESC LIMIT 10""",
-            (day,)).fetchall()],
-        "channels": _channel_groups(con, day, priv_set, 10),
+        "types": [{"type_name": t["type_name"], "n": t["n"]}
+                  for t in data["types"][:10]],
+        "channels": _channel_groups(con, since, priv_set, 10),
     }
 
     data["regions"] = [dict(r) for r in con.execute(

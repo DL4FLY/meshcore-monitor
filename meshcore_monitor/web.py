@@ -21,7 +21,8 @@ from fastapi.templating import Jinja2Templates
 from . import channels as ch_mod
 from . import enrich
 from .advert import NODE_TYPE_NAMES
-from .analysis import (channel_group_label, node_variant_maps, origin_stats,
+from .analysis import (channel_group_label, channel_stats,
+                       node_variant_maps, origin_stats,
                        packet_snr_values as pk_values, path_delivery_stats,
                        path_label, snr_histogram as _snr_histogram,
                        station_stats as _station_stats)
@@ -130,12 +131,27 @@ def _channel_label(chash: int | None) -> str:
     return f"?0x{chash:02x}"
 
 
+def _channel_label_g(st: dict, h: int, nm: str | None, named: set) -> str:
+    """Gemeinsames Label für Dashboard, Auswertung und Matrix-Drilldown:
+    Name (✓) wenn nicht privat, sonst 0xNN/(gemischt) + Katalog-Kandidaten."""
+    priv = st["private_names"]
+    if nm and nm not in priv:
+        return nm + " ✓"
+    base = channel_group_label(h, nm, named, priv)
+    cands = st["catalog"].get(h) or []
+    if cands:
+        top = ", ".join(n for n, _ in cands[:3])
+        return f"{base} ? ({top})"
+    return base
+
+
 @app.get("/", response_class=HTMLResponse)
-def dashboard(request: Request):
+def dashboard(request: Request, hours: int = 168):
     st = _init()
     db, con = st["db"], st["db"].con
     now = time.time()
     day_ago = now - 86400
+    since = now - hours * 3600
 
     totals = con.execute(
         "SELECT COUNT(*) n, SUM(COALESCE(snr,0)) s FROM packets WHERE ts > ?",
@@ -155,19 +171,22 @@ def dashboard(request: Request):
            FROM packets WHERE ts > ? GROUP BY h ORDER BY MIN(ts)""",
         (now - 2 * 86400,)).fetchall()
 
-    # Kanal-Tabelle: Aggregat über messages (dedupliziert) + Rohpakete.
-    # Kollidierende Hashes werden PRO MAC-NAME getrennt ausgewiesen
-    # (Nutzer-Wunsch 12.12.); unbenannte Pakete bilden eine eigene Gruppe.
-    channel_rows = con.execute(
-        """SELECT channel_hash, channel_name,
-                  COUNT(*) packets,
-                  SUM(copies) copies,
-                  COUNT(DISTINCT pkey_hash) msgs,
-                  MIN(hops_min) hops_min, MAX(hops_max) hops_max,
-                  MAX(last_ts) last_ts
-           FROM messages GROUP BY channel_hash, channel_name
-           ORDER BY msgs DESC LIMIT 30"""
-    ).fetchall()
+    # Kanal-Tabelle: dieselbe Aggregation wie /stats, Export und Widget
+    # (validierte Pakete im Zeitfenster, pro MAC-Name getrennt) — sonst
+    # nennen Startseite und Auswertung verschiedene Spitzenkanäle.
+    priv = st["private_names"]
+    channel_rows = channel_stats(con, since, limit=30)
+    named_hashes = {r["channel_hash"] for r in channel_rows
+                    if r["channel_mac_name"]
+                    and r["channel_mac_name"] not in priv}
+    channels = [dict(
+        r,
+        gname=(r["channel_mac_name"]
+               if r["channel_mac_name"] and r["channel_mac_name"] not in priv
+               else None),
+        label=_channel_label_g(st, r["channel_hash"], r["channel_mac_name"],
+                               named_hashes))
+        for r in channel_rows]
 
     # Regionen aus Paketen (24 h)
     region_rows = con.execute(
@@ -179,11 +198,9 @@ def dashboard(request: Request):
     origins = origin_stats(con, day_ago, limit=12)
 
     # Unbekannte Kanal-Hashes (Kandidaten aus Katalog schon im Label)
-    priv = st["private_names"]
-    named_hashes = {r["channel_hash"] for r in channel_rows
-                    if r["channel_name"] and r["channel_name"] not in priv}
     unknown = [r["channel_hash"] for r in channel_rows
-               if r["channel_hash"] not in st["hash_names"] and r["channel_hash"] is not None]
+               if r["channel_hash"] not in st["hash_names"]
+               and r["channel_hash"] is not None]
 
     return templates.TemplateResponse(request, "dashboard.html", {
         "packets_24h": totals["n"] or 0,
@@ -192,14 +209,8 @@ def dashboard(request: Request):
         "last_status": last_status,
         "hourly_labels": [r["h"] for r in hourly],
         "hourly_data": [r["n"] for r in hourly],
-        "channels": [dict(r,
-                          gname=(r["channel_name"]
-                                 if r["channel_name"] and r["channel_name"] not in priv
-                                 else None),
-                          label=channel_group_label(r["channel_hash"],
-                                                    r["channel_name"],
-                                                    named_hashes, priv))
-                     for r in channel_rows],
+        "channels": channels,
+        "hours": hours,
         "regions": region_rows,
         "origins": origins,
         "unknown_count": len(unknown),
@@ -298,7 +309,7 @@ def packets(request: Request, hours: int = 24, ptype: int | None = None,
 
 
 @app.get("/stats", response_class=HTMLResponse)
-def stats(request: Request, hours: int = 24):
+def stats(request: Request, hours: int = 168):
     """Auswertung: Paketarten, Kanäle (MAC-aufgelöst), Hops, Regionen."""
     con = _db().con
     since = time.time() - hours * 3600
@@ -318,30 +329,15 @@ def stats(request: Request, hours: int = 24):
         """SELECT COALESCE(hash_count, 0) h, COUNT(*) n FROM packets
            WHERE ts > ? AND valid=1 GROUP BY h ORDER BY h""", (since,)).fetchall()
 
-    # Kanal-Aggregat (exakte Namen, wo MAC-aufgelöst) — pro Kanalname
-    # getrennt (Kollisionen), unbenannte Pakete als eigene Gruppe
-    ch_rows = con.execute(
-        """SELECT channel_hash, channel_mac_name, COUNT(*) n,
-                  COUNT(DISTINCT pkey_hash) msgs,
-                  ROUND(AVG(hash_count),1) avg_hops, MAX(hash_count) max_hops,
-                  ROUND(AVG(snr),1) avg_snr, MAX(ts) last_ts
-           FROM packets WHERE ts > ? AND valid=1 AND channel_hash IS NOT NULL
-           GROUP BY channel_hash, channel_mac_name
-           ORDER BY n DESC LIMIT 25""", (since,)).fetchall()
-
+    # Kanal-Aggregat — dieselbe Basis wie Dashboard/Export/Widget
+    # (validierte Pakete, pro MAC-Name getrennt, deterministische Sortierung)
     priv = st["private_names"]
+    ch_rows = channel_stats(con, since, limit=25)
     named_hashes = {r["channel_hash"] for r in ch_rows
                     if r["channel_mac_name"] and r["channel_mac_name"] not in priv}
 
     def ch_label_g(h: int, nm: str | None, named: set) -> str:
-        if nm and nm not in priv:
-            return nm + " ✓"
-        base = channel_group_label(h, nm, named, priv)
-        cands = st["catalog"].get(h) or []
-        if cands:
-            top = ", ".join(n for n, _ in cands[:3])
-            return f"{base} ? ({top})"
-        return base
+        return _channel_label_g(st, h, nm, named)
 
     # Top-Kombinationen Kanal × Paketart
     combos = con.execute(
@@ -395,7 +391,7 @@ def stats(request: Request, hours: int = 24):
 
 
 @app.get("/matrix", response_class=HTMLResponse)
-def matrix(request: Request, hours: int = 24, ch: str | None = None,
+def matrix(request: Request, hours: int = 168, ch: str | None = None,
            region: str | None = None, name: str | None = None):
     """Kanal×Region-Kreuzanalyse mit Drill-down:
        ohne Filter  = Matrix (Kanal zeile, Region spalte) — Zeilen pro
@@ -416,16 +412,8 @@ def matrix(request: Request, hours: int = 24, ch: str | None = None,
         return exact[h] + " ✓" if h in exact else _channel_label(h)
 
     def ch_label_g(h: int, nm: str | None, named: set) -> str:
-        """Label einer Kanal-Gruppe: Name (wenn benannt), sonst 0xNN
-        (gemischt/unbekannt) + Katalog-Kandidaten als Hinweis."""
-        if nm and nm not in priv:
-            return nm + " ✓"
-        base = channel_group_label(h, nm, named, priv)
-        cands = st["catalog"].get(h) or []
-        if cands:
-            top = ", ".join(n for n, _ in cands[:3])
-            return f"{base} ? ({top})"
-        return base
+        """Label einer Kanal-Gruppe (gemeinsam mit Dashboard/Stats)."""
+        return _channel_label_g(st, h, nm, named)
 
     # ---------- Detail-Modus ----------
     if ch is not None or region:

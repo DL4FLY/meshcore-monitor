@@ -183,7 +183,7 @@ function viewOverview() {
   </div>
   <div class="panel"><h2>Traffic pro Stunde (48 h)</h2><canvas id="c-traffic" height="70"></canvas></div>
   <div class="grid2">
-    <div class="panel"><h2>Kanäle — Klick = Regionen darauf</h2>
+    <div class="panel"><h2>Kanäle (${DATA.window_hours} h) — Klick = Regionen darauf</h2>
       <table><tr><th>Kanal</th><th class="num">%</th><th class="num">Pakete</th>
         <th class="num">Meldungen</th><th class="num">Hops Ø</th></tr>
       ${DATA.channels.map(c => `<tr>
@@ -207,12 +207,13 @@ function viewStats() {
   const tot = DATA.types.reduce((s, t) => s + t.n, 0) || 1;
   app.innerHTML = `
   <div class="grid2">
-    <div class="panel"><h2>Paketarten (%)</h2>
+    <div class="panel"><h2>Paketarten (%) — ${DATA.window_hours} h</h2>
       <canvas id="c-types" height="190"></canvas></div>
-    <div class="panel"><h2>Kanal-Anteil (%)</h2>
+    <div class="panel"><h2>Kanal-Anteil (%) — ${DATA.window_hours} h</h2>
       <canvas id="c-chshare" height="190"></canvas>
-      <div class="note">Pro MAC-Name getrennt — kollidierende Hashes als
-        eigene Scheiben, anonyme Pakete als „(gemischt)".</div></div>
+      <div class="note">Gleiches Zeitfenster wie Übersicht/Matrix. Pro MAC-Name
+        getrennt — kollidierende Hashes als eigene Scheiben, anonyme Pakete
+        als „(gemischt)".</div></div>
   </div>
   <div class="grid2">
     <div class="panel"><h2>SNR-Verteilung (dB)</h2><canvas id="c-snr" height="150"></canvas></div>

@@ -28,7 +28,10 @@ Whitelist — im Code dokumentiert und durch Tests erzwungen
 
 `widget.html` ist eine schlanke, selbstständige Seite (kein Navigation
 - Framework) mit dem 24-h-Paketezähler und zwei Kreisdiagrammen
-(Paketarten, Kanäle — pro MAC-Name getrennt). Einbettung per iframe:
+(Paketarten, Kanäle — pro MAC-Name getrennt). Die Kreisdiagramme nutzen
+dasselbe Zeitfenster wie der Snapshot (Standard 168 h), damit die
+Homepage keinen anderen Spitzenkanal nennt als die öffentliche
+Auswertung. Einbettung per iframe:
 
 ```html
 <iframe src="https://ka-mesh.de/live/widget.html"

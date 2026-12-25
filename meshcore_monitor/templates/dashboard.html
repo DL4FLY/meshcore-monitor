@@ -21,25 +21,36 @@
 </div>
 
 <div class="panel">
-  <h2>Kanäle (deduplizierte Meldungen)</h2>
+  <h2>Kanäle ({{ hours }} h, validierte Pakete pro Kanalname)</h2>
+  <form class="inline" method="get" action="/" style="margin-bottom:10px">
+    <div><label>Zeitraum (h)</label>
+      <select name="hours" onchange="this.form.submit()">
+        {% for h in [1,6,12,24,72,168,720] %}
+        <option value="{{ h }}" {{ 'selected' if hours == h else '' }}>{{ h }}</option>
+        {% endfor %}
+      </select></div>
+  </form>
   <table>
-    <tr><th>Kanal</th><th class="num">Meldungen</th><th class="num">Kopien</th>
-        <th class="num">Pakete</th><th class="num">Hops min–max</th><th>zuletzt</th></tr>
+    <tr><th>Kanal</th><th class="num">Pakete</th><th class="num">Meldungen</th>
+        <th class="num">Hops Ø</th><th class="num">SNR Ø</th><th>zuletzt</th></tr>
     {% for c in channels %}
     <tr>
-      <td><a href="/matrix?ch={{ '%02x'|format(c['channel_hash']) }}{{ '&name=' ~ c['gname']|urlencode if c['gname'] else '' }}">{{ c.label }}</a></td>
+      <td><a href="/matrix?hours={{ hours }}&ch={{ '%02x'|format(c['channel_hash']) }}{{ '&name=' ~ c['gname']|urlencode if c['gname'] else '' }}">{{ c.label }}</a></td>
+      <td class="num">{{ c.n }}</td>
       <td class="num">{{ c.msgs }}</td>
-      <td class="num">{{ c.copies }}</td>
-      <td class="num">{{ c.packets }}</td>
-      <td class="num">{{ c.hops_min if c.hops_min is not none else '–' }}–{{ c.hops_max if c.hops_max is not none else '–' }}</td>
+      <td class="num">{{ c.avg_hops if c.avg_hops is not none else '–' }}</td>
+      <td class="num">{{ '%.1f'|format(c.avg_snr) if c.avg_snr is not none else '–' }}</td>
       <td class="dim">{{ fmt_ts(c.last_ts) }}</td>
     </tr>
     {% else %}
-    <tr><td colspan="6" class="dim">noch keine Kanalmeldungen</td></tr>
+    <tr><td colspan="6" class="dim">noch keine Kanaldaten</td></tr>
     {% endfor %}
   </table>
-  <p class="dim">⚠ = Kanal-Hash-Kollision (mehrere bekannte Kanäle teilen den Hash —
-     per MAC unterscheidbar). „?“ = unbekannt; Liste = Katalog-Kandidaten.</p>
+  <p class="dim">Gleiche Zeitfenster-/Kanal-Basis wie Auswertung und öffentlicher
+     Export (Standard 168 h; 24 h zeigt denselben Spitzenkanal wie
+     /stats?hours=24). ⚠ = Kanal-Hash-Kollision (mehrere bekannte Kanäle
+     teilen den Hash — per MAC unterscheidbar). „?“ = unbekannt; Liste =
+     Katalog-Kandidaten.</p>
 </div>
 
 <div class="grid2">

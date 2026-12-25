@@ -3,13 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MeshCore — 24 h</title>
+<title>MeshCore — Übersicht</title>
 <!--
   Kompakt-Widget für die Einbettung auf Homepages (iframe), z. B.:
   <iframe src="https://ka-mesh.de/live/widget.html"
           width="740" height="300" style="border:0" loading="lazy"></iframe>
   Daten: eingebettetes Aggregat (data.widget) — keine Rohpakete, keine
-  Inhalte, private Kanalnamen anonym (gleiche Whitelist wie index.html).
+  Inhalte, private Kanalnamen anonym (gleiche Whitelist wie index.html);
+  Donuts nutzen dasselbe Zeitfenster wie der Snapshot (data.window_hours).
 -->
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
 <style>
@@ -42,8 +43,8 @@
     <div class="lbl">Pakete (24&nbsp;h)</div>
     <div class="sub" id="sub"></div>
   </div>
-  <div class="chart"><h2>Paketarten</h2><canvas id="c-types"></canvas></div>
-  <div class="chart"><h2>Kanäle</h2><canvas id="c-ch"></canvas></div>
+  <div class="chart"><h2>Paketarten ({{ data.window_hours }} h)</h2><canvas id="c-types"></canvas></div>
+  <div class="chart"><h2>Kanäle ({{ data.window_hours }} h)</h2><canvas id="c-ch"></canvas></div>
 </div>
 <script>
 const W = {{ data.widget | tojson }};

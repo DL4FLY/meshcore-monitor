@@ -6,9 +6,9 @@ import time
 import unittest
 from pathlib import Path
 
-from meshcore_monitor.analysis import (channel_group_label, node_variant_maps,
-                                       origin_stats, path_delivery_stats,
-                                       path_label)
+from meshcore_monitor.analysis import (channel_group_label, channel_stats,
+                                       node_variant_maps, origin_stats,
+                                       path_delivery_stats, path_label)
 from meshcore_monitor.db import MonitorDB
 
 
@@ -197,6 +197,74 @@ class TestChannelGroupLabel(unittest.TestCase):
 
     def test_no_hash(self):
         self.assertEqual(channel_group_label(None, None, set()), "–")
+
+
+class TestChannelStats(unittest.TestCase):
+    """Gemeinsame Kanal-Aggregation: validierte Pakete im Zeitfenster,
+    pro MAC-Name getrennt, nach Paketzahl sortiert (Tie deterministisch)."""
+
+    def test_window_valid_split_and_order(self):
+        tmp = tempfile.TemporaryDirectory()
+        db = MonitorDB(str(Path(tmp.name) / "t.db"))
+        now = time.time()
+        rows = [
+            # (ts, valid, hash, name, pkey)
+            (now - 60, 1, 0x5A, "#test-bw", "p1"),
+            (now - 60, 1, 0x5A, "#test-bw", "p1"),
+            (now - 60, 1, 0x5A, "#test-bw", "p2"),
+            (now - 60, 1, 0x5A, "#karlsruhe", "p3"),
+            (now - 60, 1, 0x33, "#selten", "p4"),
+            (now - 60, 0, 0x33, "#selten", "p5"),          # invalid → raus
+            (now - 200 * 3600, 1, 0x44, "#alt", "p6"),     # außerhalb 168 h
+            (now - 60, 1, None, None, "p7"),               # kein Kanal
+        ]
+        for ts, valid, ch, nm, pk in rows:
+            db.insert_packet({"ts": ts, "raw": "00", "valid": valid,
+                              "channel_hash": ch, "channel_mac_name": nm,
+                              "pkey_hash": pk, "hash_count": 2, "snr": 4.0})
+        db.commit()
+        out = channel_stats(db.con, now - 168 * 3600)
+        self.assertEqual([r["channel_mac_name"] for r in out],
+                         ["#test-bw", "#selten", "#karlsruhe"])  # Gleichstand: Hash
+        self.assertEqual(out[0]["n"], 3)
+        self.assertEqual(out[0]["msgs"], 2)     # p1 doppelt, p2 einfach
+        self.assertEqual(out[0]["avg_hops"], 2.0)
+        self.assertEqual(out[0]["avg_snr"], 4.0)
+        self.assertEqual(out[1]["n"], 1)
+        self.assertEqual(out[2]["n"], 1)
+        # 720-h-Fenster nimmt #alt auf (Platzierung nach n).
+        wide = channel_stats(db.con, now - 720 * 3600)
+        self.assertIn("#alt", {r["channel_mac_name"] for r in wide})
+        db.close()
+        tmp.cleanup()
+
+    def test_packet_basis_not_deduplicated_messages(self):
+        """Auch im selben Zeitfenster darf die Rangfolge nicht von
+        deduplizierten Meldungen abhängen: #a hat mehr Pakete (3 Kopien
+        einer Meldung), #b mehr unterschiedliche Meldungen — Basis ist
+        die Paketzahl."""
+        tmp = tempfile.TemporaryDirectory()
+        db = MonitorDB(str(Path(tmp.name) / "p.db"))
+        now = time.time()
+        for i in range(3):
+            db.insert_packet({"ts": now - 60, "raw": "00", "valid": 1,
+                              "channel_hash": 0x0A, "channel_mac_name": "#a",
+                              "pkey_hash": "same"})
+        for i in range(2):
+            db.insert_packet({"ts": now - 60, "raw": "00", "valid": 1,
+                              "channel_hash": 0x0B, "channel_mac_name": "#b",
+                              "pkey_hash": f"msg{i}"})
+        db.upsert_message("same", 0x0A, "#a", now - 60)
+        db.upsert_message("msg0", 0x0B, "#b", now - 60)
+        db.upsert_message("msg1", 0x0B, "#b", now - 60)
+        db.commit()
+        out = channel_stats(db.con, now - 3600)
+        self.assertEqual(out[0]["channel_mac_name"], "#a")
+        self.assertEqual(out[0]["n"], 3)
+        self.assertEqual(out[0]["msgs"], 1)
+        self.assertEqual(out[1]["msgs"], 2)
+        db.close()
+        tmp.cleanup()
 
 
 if __name__ == "__main__":
